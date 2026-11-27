@@ -1,0 +1,116 @@
+name: Release
+
+# Builds Amber for Windows, Linux and macOS, checks that each build starts and can
+# run a terminal, and publishes the files on a GitHub release.
+# Start it by pushing a tag that matches "version" in package.json:
+#   git tag v1.0.0 && git push origin v1.0.0
+# Pushes to main and the Actions tab ("Run workflow") build and test without releasing.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows x64,   os: windows-latest,   platform: --win,   app: "dist/win-unpacked/Amber.exe" }
+          - { name: Linux x64,     os: ubuntu-latest,    platform: --linux, app: "dist/linux-unpacked/amber" }
+          - { name: Linux arm64,   os: ubuntu-24.04-arm, platform: --linux, app: "dist/linux-arm64-unpacked/amber" }
+          - { name: macOS arm64,   os: macos-latest,     platform: --mac,   app: "dist/mac-arm64/Amber.app/Contents/MacOS/Amber" }
+          - { name: macOS x64,     os: macos-15-intel,   platform: --mac,   app: "dist/mac/Amber.app/Contents/MacOS/Amber" }
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"   # no Apple / Windows signing certificate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          [ "$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match package.json version ($v)"; exit 1; }
+
+      - run: npm ci
+
+      - name: Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+
+      - name: Build
+        run: npx electron-builder ${{ matrix.platform }} --publish never
+
+      - name: Smoke test (window opens, terminal runs a command)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a "${{ matrix.app }}" --no-sandbox --smoke-test
+          else
+            "${{ matrix.app }}" --smoke-test
+          fi
+
+      - name: List release files
+        shell: bash
+        run: ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Checksums
+        working-directory: files
+        run: sha256sum * | tee SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "Amber $GITHUB_REF_NAME" --notes "$(cat <<'EOF'
+          ## Downloads
+
+          | System | File |
+          |---|---|
+          | Windows 10/11 | `Amber-*-Windows-x64-Setup.exe` (installer) or `Amber-*-Windows-x64-Portable.zip` |
+          | macOS, Apple Silicon | `Amber-*-macOS-arm64.dmg` |
+          | macOS, Intel | `Amber-*-macOS-x64.dmg` |
+          | Linux x64 | `Amber-*-Linux-x86_64.AppImage` or `Amber-*-Linux-amd64.deb` |
+          | Linux ARM64 | `Amber-*-Linux-arm64.AppImage` or `Amber-*-Linux-arm64.deb` |
+
+          The builds are not code-signed:
+          - **Windows:** SmartScreen may warn: click *More info* → *Run anyway*.
+          - **macOS:** after dragging Amber to Applications, run `xattr -cr /Applications/Amber.app` once in Terminal, then open it.
+          - **Linux AppImage:** `chmod +x Amber-*.AppImage` and run it. On Ubuntu 24.04+ start it with `--no-sandbox` if it doesn't open (the `.deb` doesn't need this).
+
+          `SHA256SUMS.txt` lists the checksum of every file.
+          EOF
+          )"
