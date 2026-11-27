@@ -32,6 +32,7 @@ The built-in agent (`agent/`, a small Rust program bundled with Amber) can run s
 - **Pin and sort:** click the pin on a note (or right-click → *Pin to top*) to keep it in a *Pinned* section. The sort button next to the search box switches between *Recently edited*, *Name (A–Z)* and *Custom order*.
 - **Drag to reorder:** drag a note to move it; drop it under *Pinned* to pin it, under *Notes* to unpin it. Dragging switches the list to the custom order, which is saved.
 - **Galaxy view (Ctrl+G):** a map of all your notes, in three looks: *Constellations* (grouped into Pinned, Today, This week, This month, Earlier), *Orbits* (planets circling a drifting sun) and *Galaxy* (stars on a turning spiral; bigger notes shine brighter). Type to search and matching stars light up; click a star to open the note, Escape to close.
+- **Four note fonts:** pick the typeface of your notes in Settings → Appearance: [Geist](https://vercel.com/font) (default), [Inter](https://rsms.me/inter/), [JetBrains Mono](https://www.jetbrains.com/lp/mono/) or [IBM Plex Mono](https://www.ibm.com/plex/). All four ship with Amber, so they work offline.
 - **Undo that keeps up:** Ctrl+Z / Ctrl+Y undo and redo every edit, including image inserts, pastes and changes an agent made to the file, and each note keeps its own history while you switch between notes.
 
 ## Screenshots
@@ -86,7 +87,7 @@ Each OS builds its own installers: on Windows an NSIS installer (the release als
 `.github/workflows/release.yml` builds all of them on GitHub Actions, smoke-tests every build, and publishes a release when you push a tag that matches `version` in `package.json` and `Cargo.toml`:
 
 ```
-git tag v1.0.1 && git push origin v1.0.1
+git tag v1.0.2 && git push origin v1.0.2
 ```
 
 ### Project layout

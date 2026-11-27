@@ -75,6 +75,13 @@ html.theme-switching, html.theme-switching * {
   /* type */
   --font-ui: "Geist Variable", "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  /* note typeface, chosen in Settings (html[data-note-font]) */
+  --font-geist: var(--font-ui);
+  --font-inter: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-jetbrains: var(--font-mono);
+  --font-plex-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-note: var(--font-geist);
+  --track-note: var(--track-snug);
   --fs-2xs: 11px;   /* meta, keycaps, section labels */
   --fs-xs: 12px;    /* secondary text, hints, chips */
   --fs-sm: 13px;    /* base UI: lists, tabs, buttons, inputs */
@@ -234,8 +241,11 @@ body.resizing .term-stack { pointer-events: none; }
   flex: 1; min-height: 0; overflow-y: auto; position: relative; border: 0; outline: none; background: transparent; tab-size: 4;
   white-space: pre-wrap; overflow-wrap: anywhere; caret-color: var(--accent);
   padding: var(--s-3) var(--s-6) var(--s-6);
-  font-family: var(--font-ui); font-size: var(--fs-md); line-height: var(--lh-relaxed); letter-spacing: var(--track-snug); color: var(--text);
+  font-family: var(--font-note); font-size: var(--fs-md); line-height: var(--lh-relaxed); letter-spacing: var(--track-note); color: var(--text);
 }
+[data-note-font="inter"] { --font-note: var(--font-inter); }
+[data-note-font="jetbrains-mono"] { --font-note: var(--font-jetbrains); --track-note: 0; }
+[data-note-font="ibm-plex-mono"] { --font-note: var(--font-plex-mono); --track-note: 0; }
 .editor.is-empty::before {
   content: attr(data-placeholder); position: absolute; left: var(--s-6); right: var(--s-6); top: var(--s-3);
   color: var(--text-3); white-space: pre-wrap; pointer-events: none;
@@ -353,6 +363,23 @@ svg.brand-logo { flex: none; fill: currentColor; stroke: none; }
 .field input:focus { border-color: var(--accent); }
 .field input::placeholder { color: var(--text-3); }
 .row { display: flex; gap: var(--s-2); }
+.font-list { border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); overflow: hidden; }
+.font-opt {
+  display: flex; align-items: center; gap: var(--s-3); height: 40px; padding: 0 var(--s-3); cursor: pointer; outline: none;
+  border-top: 1px solid var(--line); transition: background var(--ease);
+}
+.font-opt:first-child { border-top: 0; }
+.font-opt:hover, .font-opt:focus-visible { background: var(--panel-2); }
+.font-opt .font-name { font-size: 15px; color: var(--text); }
+.font-opt .font-kind { margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs); }
+.font-opt .font-link { color: var(--text-3); font-size: var(--fs-sm); text-decoration: none; padding: 2px 4px; border-radius: var(--r-sm); }
+.font-opt .font-link:hover { color: var(--accent-text); background: var(--bg-2); }
+.font-opt.active { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.font-opt.active .font-name { color: var(--accent-text); font-weight: var(--fw-medium); }
+.font-opt[data-font-opt="geist"] .font-name { font-family: var(--font-geist); }
+.font-opt[data-font-opt="inter"] .font-name { font-family: var(--font-inter); }
+.font-opt[data-font-opt="jetbrains-mono"] .font-name { font-family: var(--font-jetbrains); }
+.font-opt[data-font-opt="ibm-plex-mono"] .font-name { font-family: var(--font-plex-mono); }
 .row input { flex: 1; }
 .toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); margin-bottom: var(--s-4); cursor: pointer; }
 .toggle-row .label { margin-bottom: 0; }

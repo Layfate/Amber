@@ -35,6 +35,8 @@ pub struct Settings {
     pub note_order: Vec<String>,
     /// "recent" | "name" | "custom"
     pub note_sort: String,
+    /// Typeface of the note editor: "geist" | "inter" | "jetbrains-mono" | "ibm-plex-mono"
+    pub note_font: String,
 }
 
 impl Default for Settings {
@@ -54,6 +56,7 @@ impl Default for Settings {
             pinned_notes: Vec::new(),
             note_order: Vec::new(),
             note_sort: "recent".into(),
+            note_font: "geist".into(),
         }
     }
 }
