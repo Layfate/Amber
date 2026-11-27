@@ -7,6 +7,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type Platform = 'win32' | 'darwin' | 'linux';
 export type ThemeSetting = 'system' | 'light' | 'dark';
+export type NoteSort = 'recent' | 'name' | 'custom';
 
 export interface Settings {
   notesDir: string;
@@ -20,6 +21,9 @@ export interface Settings {
   theme: ThemeSetting;
   split: number;
   sidebarWidth?: number;
+  pinnedNotes: string[];
+  noteOrder: string[];
+  noteSort: NoteSort;
   // read-only, added by the back end
   platform: Platform;
   home: string;
@@ -28,7 +32,7 @@ export interface Settings {
   smoke: boolean;
 }
 
-export interface NoteInfo { name: string; file: string; mtime: number; preview: string }
+export interface NoteInfo { name: string; file: string; mtime: number; size: number; preview: string }
 
 export type ClipboardPayload =
   | { type: 'files'; paths: string[] }

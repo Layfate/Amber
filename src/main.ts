@@ -7,7 +7,8 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { api, type NoteInfo, type Settings, type ThemeSetting } from './api';
+import { api, type NoteInfo, type NoteSort, type Settings, type ThemeSetting } from './api';
+import { Galaxy, type GalaxyNote } from './galaxy';
 import { logoSvg } from './logos';
 import { NoteEditor } from './note-editor';
 
@@ -85,7 +86,7 @@ function updateAccessNote(): void {
 const titleInput = $<HTMLInputElement>('#noteTitle');
 const notes: {
   list: NoteInfo[]; current: string | null; dirty: boolean;
-  timer?: ReturnType<typeof setTimeout>; lastSaved: string; renaming?: boolean;
+  timer?: ReturnType<typeof setTimeout>; lastSaved: string; renaming?: boolean; dragging?: boolean;
 } = { list: [], current: null, dirty: false, lastSaved: '' };
 
 // Relative image paths in a note (assets/x.png) are served from the notes folder.
@@ -140,17 +141,82 @@ function updateStats(): void {
     `${images ? ` · ${images} image${images > 1 ? 's' : ''}` : ''}${sel > 0 ? ` · ${sel} selected` : ''}`;
 }
 
-function renderNoteList(): void {
-  if (notes.renaming) return;   // don't wipe an inline rename that's in progress
-  const q = $<HTMLInputElement>('#search').value.trim().toLowerCase();
-  const items = notes.list.filter((n) => !q || n.name.toLowerCase().includes(q) || n.preview.toLowerCase().includes(q));
-  $('#noteList').innerHTML = items.length
-    ? items.map((n) => `
-      <div class="note-item ${n.name === notes.current ? 'active' : ''}" data-name="${escapeHtml(n.name)}" title="Double-click to rename · right-click for options">
-        <div class="n-title">${escapeHtml(n.name)}</div>
+/* ------------------------------------------------- pins, order and sorting */
+const PIN_ICON = 'M8 3h8M10 3v6l-3.5 4h11L14 9V3M12 13v8';
+const isPinned = (name: string) => (settings.pinnedNotes || []).includes(name);
+
+function saveListPrefs(patch: Partial<Pick<Settings, 'pinnedNotes' | 'noteOrder' | 'noteSort'>>): void {
+  settings = { ...settings, ...patch };
+  void api.settings.set(patch);
+}
+
+/** Notes in display order: pinned first, then the rest, each by the chosen sort. */
+function orderedNotes(): NoteInfo[] {
+  const sort = settings.noteSort || 'recent';
+  const list = [...notes.list];   // arrives newest first
+  if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  else if (sort === 'custom') {
+    // Notes that aren't in the saved order yet (new ones) go on top, newest first.
+    const pos = new Map((settings.noteOrder || []).map((n, i) => [n, i]));
+    list.sort((a, b) => (pos.get(a.name) ?? -1) - (pos.get(b.name) ?? -1));
+  }
+  const pinOrder = new Map((settings.pinnedNotes || []).map((n, i) => [n, i]));
+  const pinned = list.filter((n) => pinOrder.has(n.name));
+  if (sort === 'custom') pinned.sort((a, b) => pinOrder.get(a.name)! - pinOrder.get(b.name)!);
+  return [...pinned, ...list.filter((n) => !pinOrder.has(n.name))];
+}
+
+function togglePin(name: string): void {
+  const pins = (settings.pinnedNotes || []).filter((n) => n !== name);
+  const pinning = pins.length === (settings.pinnedNotes || []).length;
+  saveListPrefs({ pinnedNotes: pinning ? [...pins, name] : pins });
+  renderNoteList();
+  toast(pinning ? `Pinned "${name}"` : `Unpinned "${name}"`);
+}
+
+function noteItemHtml(n: NoteInfo, pinned: boolean): string {
+  return `
+      <div class="note-item ${n.name === notes.current ? 'active' : ''} ${pinned ? 'pinned' : ''}" data-name="${escapeHtml(n.name)}" title="Drag to reorder · double-click to rename · right-click for options">
+        <div class="n-row">
+          <div class="n-title">${escapeHtml(n.name)}</div>
+          <button class="n-pin" tabindex="-1" title="${pinned ? 'Unpin' : 'Pin to top'}"><svg viewBox="0 0 24 24"><path d="${PIN_ICON}"/></svg></button>
+        </div>
         <div class="n-meta">${timeAgo(n.mtime)} · ${escapeHtml(n.preview || 'Empty note')}</div>
-      </div>`).join('')
-    : `<div class="empty-list">${q ? 'No matches' : 'No notes yet'}</div>`;
+      </div>`;
+}
+
+function renderNoteList(): void {
+  // Don't wipe an inline rename or a drag that's in progress.
+  if (notes.renaming || notes.dragging) return;
+  const q = $<HTMLInputElement>('#search').value.trim().toLowerCase();
+  const items = orderedNotes().filter((n) => !q || n.name.toLowerCase().includes(q) || n.preview.toLowerCase().includes(q));
+  const pinned = items.filter((n) => isPinned(n.name));
+  const rest = items.filter((n) => !isPinned(n.name));
+  $('#noteList').innerHTML = !items.length
+    ? `<div class="empty-list">${q ? 'No matches' : 'No notes yet'}</div>`
+    : pinned.length
+      ? `<div class="list-section" data-sec="pinned">Pinned</div>${pinned.map((n) => noteItemHtml(n, true)).join('')}` +
+        `<div class="list-section" data-sec="rest">Notes</div>${rest.map((n) => noteItemHtml(n, false)).join('')}`
+      : rest.map((n) => noteItemHtml(n, false)).join('');
+  if (galaxy.isOpen) { galaxy.setNotes(galaxyNotes()); galaxy.setQuery(q); }
+}
+
+function showSortMenu(): void {
+  const r = $('#sortNotes').getBoundingClientRect();
+  const cur = settings.noteSort || 'recent';
+  const opt = (sort: NoteSort, label: string) => ({
+    label, icon: cur === sort ? 'M5 12l5 5L20 7' : '',
+    action: () => { saveListPrefs({ noteSort: sort }); renderNoteList(); },
+  });
+  showContextMenu(r.left, r.bottom + 4, [
+    opt('recent', 'Recently edited'),
+    opt('name', 'Name (A–Z)'),
+    opt('custom', 'Custom order (drag)'),
+    ...((settings.pinnedNotes || []).length ? [
+      { sep: true } as const,
+      { label: 'Unpin all', icon: PIN_ICON, action: () => { saveListPrefs({ pinnedNotes: [] }); renderNoteList(); } },
+    ] : []),
+  ]);
 }
 
 // One set of listeners on the list itself, so re-renders never drop a click.
@@ -160,7 +226,9 @@ function renderNoteList(): void {
   const isRename = (e: Event) => !!(e.target as Element).closest('.n-rename');
   list.addEventListener('click', (e) => {
     const el = itemOf(e);
-    if (el && !isRename(e) && el.dataset.name !== notes.current) void openNote(el.dataset.name!);
+    if (!el || isRename(e)) return;
+    if ((e.target as Element).closest('.n-pin')) { togglePin(el.dataset.name!); return; }
+    if (el.dataset.name !== notes.current) void openNote(el.dataset.name!);
   });
   list.addEventListener('dblclick', (e) => {
     const el = itemOf(e);
@@ -172,12 +240,142 @@ function renderNoteList(): void {
     e.preventDefault();
     const name = el.dataset.name!;
     showContextMenu(e.clientX, e.clientY, [
+      { label: isPinned(name) ? 'Unpin' : 'Pin to top', icon: PIN_ICON, action: () => togglePin(name) },
       { label: 'Rename', icon: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4', action: () => startInlineRename(name) },
       { label: 'Copy file path', icon: 'M9 9h10v12H9zM5 15V3h10', action: async () => { await api.clipboard.write(await api.notes.path(name)); toast('Path copied'); } },
       { sep: true },
       { label: 'Delete', icon: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', danger: true, action: () => deleteNote(name) },
     ]);
   });
+})();
+
+// Drag a note to reorder the list; drop it under "Pinned" to pin it, under "Notes" to unpin.
+// Pointer events rather than HTML drag-and-drop, which the webview reserves for file drops.
+(() => {
+  const list = $('#noteList');
+  let press: { el: HTMLElement; x: number; y: number; id: number } | null = null;
+  let drag: { el: HTMLElement; ghost: HTMLElement; offY: number; y: number; frame: number; added: HTMLElement[] } | null = null;
+  let swallowClick = false;
+
+  // Animate the cards that moved (FLIP) so the list slides instead of jumping.
+  const flip = (move: () => void) => {
+    const kids = [...list.children] as HTMLElement[];
+    const before = new Map(kids.map((k) => [k, k.getBoundingClientRect().top]));
+    move();
+    for (const k of kids) {
+      if (k === drag?.el) continue;
+      const dy = before.get(k)! - k.getBoundingClientRect().top;
+      if (!dy) continue;
+      k.style.transition = 'none';
+      k.style.transform = `translateY(${dy}px)`;
+      requestAnimationFrame(() => { k.style.transition = 'transform 160ms ease'; k.style.transform = ''; });
+    }
+  };
+
+  const place = () => {
+    if (!drag) return;
+    const { el, y } = drag;
+    const kids = ([...list.children] as HTMLElement[]).filter((k) => k !== el);
+    let target: HTMLElement | null = null;
+    for (const k of kids) {
+      const r = k.getBoundingClientRect();
+      if (y < r.top + r.height / 2) { target = k; break; }
+    }
+    // The "Pinned" heading always stays first.
+    if (target && target === kids[0] && target.dataset.sec === 'pinned') target = kids[1] ?? null;
+    if (target ? el.nextElementSibling !== target : list.lastElementChild !== el) {
+      flip(() => list.insertBefore(el, target));
+    }
+  };
+
+  const tick = () => {
+    if (!drag) return;
+    const r = list.getBoundingClientRect();
+    const edge = 36;
+    if (drag.y < r.top + edge) list.scrollTop -= Math.ceil((r.top + edge - drag.y) / 4);
+    else if (drag.y > r.bottom - edge) list.scrollTop += Math.ceil((drag.y - (r.bottom - edge)) / 4);
+    place();
+    drag.frame = requestAnimationFrame(tick);
+  };
+
+  const start = (e: PointerEvent) => {
+    const el = press!.el;
+    const r = el.getBoundingClientRect();
+    notes.dragging = true;
+    hideContextMenu();
+    const added: HTMLElement[] = [];
+    // With nothing pinned yet, show a drop zone for pinning.
+    if (!list.querySelector('.list-section')) {
+      const pin = document.createElement('div');
+      pin.className = 'list-section pin-zone';
+      pin.dataset.sec = 'pinned';
+      pin.textContent = 'Pinned · drop here to pin';
+      const rest = document.createElement('div');
+      rest.className = 'list-section';
+      rest.dataset.sec = 'rest';
+      rest.textContent = 'Notes';
+      flip(() => { list.prepend(rest); list.prepend(pin); });
+      added.push(pin, rest);
+    }
+    const ghost = el.cloneNode(true) as HTMLElement;
+    ghost.classList.add('note-ghost');
+    ghost.style.width = `${r.width}px`;
+    ghost.style.left = `${r.left}px`;
+    ghost.style.top = `${r.top}px`;
+    document.body.appendChild(ghost);
+    el.classList.add('drag-placeholder');
+    document.body.classList.add('note-dragging');
+    window.getSelection()?.removeAllRanges();
+    drag = { el, ghost, offY: press!.y - r.top, y: e.clientY, frame: 0, added };
+    drag.frame = requestAnimationFrame(tick);
+  };
+
+  const finish = (commit: boolean) => {
+    if (!drag) return;
+    cancelAnimationFrame(drag.frame);
+    const { el, ghost } = drag;
+    ghost.remove();
+    el.classList.remove('drag-placeholder');
+    document.body.classList.remove('note-dragging');
+    if (commit) {
+      const pinned: string[] = [], rest: string[] = [];
+      let sec = 'rest';
+      for (const k of list.children as HTMLCollectionOf<HTMLElement>) {
+        if (k.dataset.sec) sec = k.dataset.sec;
+        else if (k.dataset.name) (sec === 'pinned' ? pinned : rest).push(k.dataset.name);
+      }
+      const wasPinned = isPinned(el.dataset.name!);
+      const nowPinned = pinned.includes(el.dataset.name!);
+      saveListPrefs({ pinnedNotes: pinned, noteOrder: [...pinned, ...rest], noteSort: 'custom' });
+      if (wasPinned !== nowPinned) toast(nowPinned ? `Pinned "${el.dataset.name}"` : `Unpinned "${el.dataset.name}"`);
+    }
+    drag = null;
+    notes.dragging = false;
+    renderNoteList();
+  };
+
+  list.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || notes.renaming) return;
+    const el = (e.target as Element).closest<HTMLElement>('.note-item');
+    if (!el || (e.target as Element).closest('.n-rename, .n-pin')) return;
+    if ($<HTMLInputElement>('#search').value.trim()) return;   // no reordering a filtered list
+    press = { el, x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (press && !drag && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) start(e);
+    if (!drag) return;
+    drag.y = e.clientY;
+    drag.ghost.style.top = `${e.clientY - drag.offY}px`;
+  });
+  window.addEventListener('pointerup', () => {
+    if (drag) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); finish(true); }
+    press = null;
+  });
+  window.addEventListener('pointercancel', () => { finish(false); press = null; });
+  window.addEventListener('blur', () => { finish(false); press = null; });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag) { e.stopPropagation(); finish(false); press = null; } }, true);
+  // The click that ends a drag shouldn't also open the note.
+  list.addEventListener('click', (e) => { if (swallowClick) { e.stopPropagation(); e.preventDefault(); swallowClick = false; } }, true);
 })();
 
 // Turn a card's title into a text field. Enter or clicking away saves, Escape cancels.
@@ -213,6 +411,11 @@ function startInlineRename(name: string): void {
 async function renameNote(oldName: string, wanted: string): Promise<string> {
   if (oldName === notes.current) await flushSave();
   const name = await api.notes.rename(oldName, wanted);
+  editor.renameDoc(oldName, name);
+  if (name !== oldName) {
+    const swap = (arr: string[] = []) => arr.map((n) => (n === oldName ? name : n));
+    saveListPrefs({ pinnedNotes: swap(settings.pinnedNotes), noteOrder: swap(settings.noteOrder) });
+  }
   if (oldName === notes.current) {
     notes.current = name;
     titleInput.value = name;
@@ -226,10 +429,15 @@ async function deleteNote(name: string): Promise<void> {
   const wasCurrent = name === notes.current;
   if (wasCurrent) { clearTimeout(notes.timer); notes.dirty = false; }
   await api.notes.remove(name);
+  editor.forgetDoc(name);
+  if (isPinned(name) || (settings.noteOrder || []).includes(name)) {
+    const drop = (arr: string[] = []) => arr.filter((n) => n !== name);
+    saveListPrefs({ pinnedNotes: drop(settings.pinnedNotes), noteOrder: drop(settings.noteOrder) });
+  }
   if (wasCurrent) notes.current = null;
   await refreshList();
   if (wasCurrent) {
-    if (notes.list.length) await openNote(notes.list[0].name);
+    if (notes.list.length) await openNote(orderedNotes()[0].name);
     else await newNote();
   }
   toast(`Moved "${name}" to the ${trashName()}`);
@@ -306,7 +514,7 @@ async function openNote(name: string): Promise<void> {
   await flushSave();
   notes.current = name;
   const content = await api.notes.read(name);
-  editor.value = content;
+  editor.load(content, name);
   editor.scrollTop = 0;
   notes.lastSaved = content;
   notes.dirty = false;
@@ -357,6 +565,7 @@ titleInput.addEventListener('keydown', (e) => {
 titleInput.addEventListener('blur', () => void commitTitle());
 
 $('#newNote').addEventListener('click', () => void newNote());
+$('#sortNotes').addEventListener('click', (e) => { e.stopPropagation(); showSortMenu(); });
 $('#search').addEventListener('input', renderNoteList);
 $('#openFolder').addEventListener('click', () => void api.notes.openFolder());
 $('#deleteNote').addEventListener('click', async () => {
@@ -371,7 +580,7 @@ void api.notes.onChanged(async () => {
   await refreshList();
   if (!notes.current) return;
   if (!notes.list.some((n) => n.name === notes.current)) {
-    if (notes.list.length) void openNote(notes.list[0].name);
+    if (notes.list.length) void openNote(orderedNotes()[0].name);
     return;
   }
   if (notes.dirty) return;
@@ -379,14 +588,39 @@ void api.notes.onChanged(async () => {
   if (disk !== editor.value) {
     const { selectionStart: s, selectionEnd: e, scrollTop } = editor;
     const typing = document.activeElement === editor.el;
-    editor.value = disk;
+    editor.replaceAll(disk, typing ? [s, e] : undefined);   // undoable, like any other edit
     notes.lastSaved = disk;
-    if (typing) editor.setSelectionRange(Math.min(s, disk.length), Math.min(e, disk.length));
     editor.scrollTop = scrollTop;
     updateStats();
     setSaveState('Updated from disk');
   }
 });
+
+/* ---------------------------------------------------------- galaxy view */
+const galaxy = new Galaxy($('#galaxy'), {
+  onOpen: (name) => { closeGalaxy(); if (name !== notes.current) void openNote(name); },
+  onClose: () => closeGalaxy(),
+});
+function galaxyNotes(): GalaxyNote[] {
+  return orderedNotes().map((n) => ({
+    name: n.name, size: n.size || 0, pinned: isPinned(n.name), active: n.name === notes.current, mtime: n.mtime,
+    meta: `${timeAgo(n.mtime)} · ${n.preview ? (n.preview.length > 70 ? n.preview.slice(0, 69) + '…' : n.preview) : 'Empty note'}`,
+  }));
+}
+function openGalaxy(): void {
+  if (workspace.classList.contains('notes-hidden')) togglePane('notes');
+  galaxy.setNotes(galaxyNotes());
+  galaxy.setQuery($<HTMLInputElement>('#search').value);
+  galaxy.open();
+  $('#openGalaxy').classList.add('active');
+}
+function closeGalaxy(): void {
+  if (!galaxy.isOpen) return;
+  galaxy.close();
+  $('#openGalaxy').classList.remove('active');
+  editor.focus();
+}
+$('#openGalaxy').addEventListener('click', () => (galaxy.isOpen ? closeGalaxy() : openGalaxy()));
 
 const WELCOME = `Welcome to Amber ✦
 
@@ -405,6 +639,8 @@ Agents start in your notes folder, so you can ask things like "summarize all my 
 Shortcuts
 • Ctrl+Enter: send the selection (or the whole note) to the active AI
 • Ctrl+N: new note
+• Ctrl+G: galaxy view, a map of all your notes
+• Drag notes in the list to reorder them, or pin one to keep it on top
 • Ctrl+T: new agent terminal
 • Ctrl+Tab: next terminal tab
 • Ctrl+1 / Ctrl+2: show or hide the notepad / terminal
@@ -817,6 +1053,7 @@ function togglePane(which: 'notes' | 'term'): void {
   const other = which === 'notes' ? 'term-hidden' : 'notes-hidden';
   workspace.classList.remove(other);
   workspace.classList.toggle(cls);
+  if (workspace.classList.contains('notes-hidden')) closeGalaxy();
   $('#toggleNotes').classList.toggle('active', !workspace.classList.contains('notes-hidden'));
   $('#toggleTerm').classList.toggle('active', !workspace.classList.contains('term-hidden'));
   requestAnimationFrame(() => fitTab(activeTab()));
@@ -909,13 +1146,22 @@ window.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === 'F12' || (ctrl && e.shiftKey && e.key.toLowerCase() === 'i')) { e.preventDefault(); api.toggleDevtools(); return; }
   if (isBrowserKey(e)) e.preventDefault();
-  if (e.key === 'Escape') { closeMenu(); if (!$('#settingsModal').hidden) closeSettings(); }
+  // In the galaxy view, typing goes straight into the note search, which lights up matching stars.
+  if (galaxy.isOpen && !ctrl && !e.altKey && e.key.length === 1 && document.activeElement?.closest('#galaxy')) {
+    $<HTMLInputElement>('#search').focus();
+  }
+  if (e.key === 'Escape') {
+    closeMenu();
+    if (!$('#settingsModal').hidden) closeSettings();
+    else if (galaxy.isOpen && $('#ctxMenu').hidden) closeGalaxy();
+  }
   if (!ctrl) return;
   const k = e.key.toLowerCase();
   const inTerm = !!document.activeElement?.closest('.term-stack');
   if (k === 'n' && !e.shiftKey && !inTerm) { e.preventDefault(); void newNote(); }
   else if (k === 't') { e.preventDefault(); if (workspace.classList.contains('term-hidden')) togglePane('term'); openMenu(); }
   else if (k === 's') { e.preventDefault(); void flushSave(); }
+  else if (k === 'g' && !e.shiftKey && !inTerm) { e.preventDefault(); if (galaxy.isOpen) closeGalaxy(); else openGalaxy(); }
   else if (e.key === '1') { e.preventDefault(); togglePane('notes'); }
   else if (e.key === '2') { e.preventDefault(); togglePane('term'); }
   else if (e.key === 'Tab' && tabs.size) {
@@ -941,7 +1187,7 @@ async function loadNotes(): Promise<void> {
     await api.notes.write(name, welcomeText());
     await refreshList();
   }
-  await openNote(notes.list[0].name);
+  await openNote(orderedNotes()[0].name);
 }
 
 // The welcome note names this platform's shell and modifier key.

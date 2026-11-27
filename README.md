@@ -12,7 +12,7 @@ Built with **Rust and Tauri 2**: a small native app, about a 3 MB download.
 
 <p align="center"><sub>Claude Code reads the note, plans the trip and writes a "Day by day" section into it. The note updates live.</sub></p>
 
-- **Left:** the notepad. Notes autosave as Markdown files in `Documents\Amber`.
+- **Left:** the notepad. Notes autosave as Markdown files in `Documents\Amber`. Pin notes to the top, sort the list (recently edited, name, or your own drag-and-drop order), and open the **galaxy view** to see every note as a star.
 - **Right:** real terminals running AI agents with access to your computer:
 
 | Agent | What runs | Needs |
@@ -26,6 +26,13 @@ Built with **Rust and Tauri 2**: a small native app, about a 3 MB download.
 | Command Prompt | `cmd.exe` (Windows only) | – |
 
 The built-in agent (`agent/`, a small Rust program bundled with Amber) can run shell commands and read, write, edit and list files. It talks to any OpenAI-compatible endpoint and needs no Node.js.
+
+## The notepad
+
+- **Pin and sort:** click the pin on a note (or right-click → *Pin to top*) to keep it in a *Pinned* section. The sort button next to the search box switches between *Recently edited*, *Name (A–Z)* and *Custom order*.
+- **Drag to reorder:** drag a note to move it; drop it under *Pinned* to pin it, under *Notes* to unpin it. Dragging switches the list to the custom order, which is saved.
+- **Galaxy view (Ctrl+G):** a map of all your notes, in three looks: *Constellations* (grouped into Pinned, Today, This week, This month, Earlier), *Orbits* (planets circling a drifting sun) and *Galaxy* (stars on a turning spiral; bigger notes shine brighter). Type to search and matching stars light up; click a star to open the note, Escape to close.
+- **Undo that keeps up:** Ctrl+Z / Ctrl+Y undo and redo every edit, including image inserts, pastes and changes an agent made to the file, and each note keeps its own history while you switch between notes.
 
 ## Screenshots
 
@@ -79,7 +86,7 @@ Each OS builds its own installers: on Windows an NSIS installer (the release als
 `.github/workflows/release.yml` builds all of them on GitHub Actions, smoke-tests every build, and publishes a release when you push a tag that matches `version` in `package.json` and `Cargo.toml`:
 
 ```
-git tag v1.0.0 && git push origin v1.0.0
+git tag v1.0.1 && git push origin v1.0.1
 ```
 
 ### Project layout
@@ -108,6 +115,8 @@ On macOS, ⌘ works wherever Ctrl is listed.
 |---|---|
 | Ctrl+Enter | Send the selection (or the whole note) to the active AI tab |
 | Ctrl+N | New note |
+| Ctrl+G | Galaxy view: all your notes as stars |
+| Ctrl+Z / Ctrl+Y | Undo / redo in the note |
 | Ctrl+T | New agent terminal |
 | Ctrl+Tab | Next terminal tab |
 | Ctrl+1 / Ctrl+2 | Show or hide the notepad / terminal |
