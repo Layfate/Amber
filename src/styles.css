@@ -78,6 +78,7 @@ html.theme-switching, html.theme-switching * {
   /* note typeface, chosen in Settings (html[data-note-font]) */
   --font-geist: var(--font-ui);
   --font-inter: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-poppins: "Poppins", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-jetbrains: var(--font-mono);
   --font-plex-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --font-note: var(--font-geist);
@@ -244,6 +245,7 @@ body.resizing .term-stack { pointer-events: none; }
   font-family: var(--font-note); font-size: var(--fs-md); line-height: var(--lh-relaxed); letter-spacing: var(--track-note); color: var(--text);
 }
 [data-note-font="inter"] { --font-note: var(--font-inter); }
+[data-note-font="poppins"] { --font-note: var(--font-poppins); --track-note: 0; }
 [data-note-font="jetbrains-mono"] { --font-note: var(--font-jetbrains); --track-note: 0; }
 [data-note-font="ibm-plex-mono"] { --font-note: var(--font-plex-mono); --track-note: 0; }
 .editor.is-empty::before {
@@ -271,7 +273,13 @@ body.resizing .term-stack { pointer-events: none; }
   height: var(--h-bar); flex: none; display: flex; align-items: center; gap: var(--s-1);
   padding: 0 var(--s-2); border-bottom: 1px solid var(--line); background: var(--panel);
 }
-.tabs { flex: 0 1 auto; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tabs {
+  flex: 0 1 auto; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  position: relative;   /* tabs' offsetLeft is measured from the strip */
+  --fade-l: 0px; --fade-r: 0px;   /* set from JS while tabs are scrolled off that side */
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+}
 .tabs::-webkit-scrollbar { display: none; }
 .tab {
   height: var(--h-compact); flex: none; display: flex; align-items: center; gap: var(--s-2);
@@ -285,8 +293,24 @@ body.resizing .term-stack { pointer-events: none; }
 .tab:hover .x, .tab.active .x { opacity: 1; }
 .tab .x:hover { background: var(--line-2); color: var(--text); }
 .tab .x svg { width: 12px; height: 12px; }
+.tab.drag-placeholder { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); }
+.tab.drag-placeholder > * { visibility: hidden; }
+.tab.drag-placeholder { color: transparent; }   /* the title is a bare text node */
+.tab-ghost {
+  position: fixed; z-index: 80; margin: 0; pointer-events: none;
+  background: var(--panel-2); color: var(--text); box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--accent-line);
+  opacity: .96;
+}
+.tab-ghost { will-change: transform; transition: none; }
+.tab-ghost.landing { transition: transform 200ms cubic-bezier(.2, .9, .25, 1); }
+.tab-ghost .x { opacity: 1; }
+body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-select: none; }
 
 .new-tab { position: relative; flex: none; }  /* sits right after the last tab */
+/* While tabs are hidden off to the right the button is a ›, which scrolls to them; at the end it's the + again. */
+.tabs-left[hidden] { display: none; }
+#newTabBtn .i-more, #newTabBtn.more .i-plus { display: none; }
+#newTabBtn.more .i-more { display: block; }
 .menu {
   position: absolute; left: 0; top: calc(var(--h-compact) + var(--s-2)); z-index: 20; width: 200px; padding: var(--s-1); display: none;
   background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
@@ -378,6 +402,7 @@ svg.brand-logo { flex: none; fill: currentColor; stroke: none; }
 .font-opt.active .font-name { color: var(--accent-text); font-weight: var(--fw-medium); }
 .font-opt[data-font-opt="geist"] .font-name { font-family: var(--font-geist); }
 .font-opt[data-font-opt="inter"] .font-name { font-family: var(--font-inter); }
+.font-opt[data-font-opt="poppins"] .font-name { font-family: var(--font-poppins); }
 .font-opt[data-font-opt="jetbrains-mono"] .font-name { font-family: var(--font-jetbrains); }
 .font-opt[data-font-opt="ibm-plex-mono"] .font-name { font-family: var(--font-plex-mono); }
 .row input { flex: 1; }

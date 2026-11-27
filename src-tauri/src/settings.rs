@@ -35,8 +35,10 @@ pub struct Settings {
     pub note_order: Vec<String>,
     /// "recent" | "name" | "custom"
     pub note_sort: String,
-    /// Typeface of the note editor: "geist" | "inter" | "jetbrains-mono" | "ibm-plex-mono"
+    /// Typeface of the note editor: "geist" | "inter" | "poppins" | "jetbrains-mono" | "ibm-plex-mono"
     pub note_font: String,
+    /// Typeface of the terminals: "jetbrains-mono" | "cascadia-code" | "fira-code" | "geist-mono" | "ibm-plex-mono"
+    pub term_font: String,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             note_order: Vec::new(),
             note_sort: "recent".into(),
             note_font: "geist".into(),
+            term_font: "jetbrains-mono".into(),
         }
     }
 }

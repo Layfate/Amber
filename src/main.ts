@@ -1,9 +1,15 @@
 import '@fontsource-variable/geist';
 import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/cascadia-code';
+import '@fontsource-variable/fira-code';
+import '@fontsource-variable/geist-mono';
 import '@fontsource-variable/inter';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
+import '@fontsource/poppins/400.css';
+import '@fontsource/poppins/500.css';
+import '@fontsource/poppins/600.css';
 import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 
@@ -11,7 +17,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { api, type NoteFont, type NoteInfo, type NoteSort, type Settings, type ThemeSetting } from './api';
+import { api, type NoteFont, type TermFont, type NoteInfo, type NoteSort, type Settings, type ThemeSetting } from './api';
 import { Galaxy, type GalaxyNote } from './galaxy';
 import { logoSvg } from './logos';
 import { NoteEditor } from './note-editor';
@@ -647,6 +653,7 @@ Shortcuts
 • Drag notes in the list to reorder them, or pin one to keep it on top
 • Ctrl+T: new agent terminal
 • Ctrl+Tab: next terminal tab
+• Drag terminal tabs to move them; scroll the wheel over them to see the rest
 • Ctrl+1 / Ctrl+2: show or hide the notepad / terminal
 • Drag the bar in the middle to resize, double-click it to reset
 `;
@@ -665,13 +672,36 @@ const tabs = new Map<number, Tab>();
 let activeKey: number | null = null;
 let keySeq = 0;
 
-const TERM_FONT = '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+// Terminal typefaces, all bundled so they work offline. Terminals need a monospace font.
+const TERM_FALLBACK = '"Cascadia Mono", Consolas, ui-monospace, monospace';
+const TERM_FONTS: Record<TermFont, string> = {
+  'jetbrains-mono': `"JetBrains Mono Variable", "JetBrains Mono", ${TERM_FALLBACK}`,
+  'cascadia-code': `"Cascadia Code Variable", "Cascadia Code", ${TERM_FALLBACK}`,
+  'fira-code': `"Fira Code Variable", "Fira Code", ${TERM_FALLBACK}`,
+  'geist-mono': `"Geist Mono Variable", "Geist Mono", ${TERM_FALLBACK}`,
+  'ibm-plex-mono': `"IBM Plex Mono", ${TERM_FALLBACK}`,
+};
+const TERM_FONT_NAMES: Record<TermFont, string> = {
+  'jetbrains-mono': 'JetBrains Mono', 'cascadia-code': 'Cascadia Code', 'fira-code': 'Fira Code',
+  'geist-mono': 'Geist Mono', 'ibm-plex-mono': 'IBM Plex Mono',
+};
+const termFontKey = (): TermFont => (settings.termFont in TERM_FONTS ? settings.termFont : 'jetbrains-mono');
+const termFamily = (): string => TERM_FONTS[termFontKey()];
+// xterm measures the font when a terminal opens or its font changes, so load it first.
+const loadTermFont = (): Promise<unknown> =>
+  document.fonts.load(`400 13px ${termFamily()}`).then(() => document.fonts.load(`600 13px ${termFamily()}`)).catch(() => undefined);
 
-// xterm rounds the cell width down to whole device pixels. JetBrains Mono is 0.6em
-// wide, so at e.g. 13px (7.8px) the cell would lose most of a pixel and glyphs crowd.
-// Add 1px of spacing whenever rounding loses half a pixel or more.
+// xterm rounds the cell width down to whole device pixels. At e.g. 13px JetBrains Mono
+// (7.8px wide) the cell would lose most of a pixel and glyphs crowd, so add 1px of
+// spacing whenever rounding loses half a pixel or more. Measured, since fonts differ.
+const measureCtx = document.createElement('canvas').getContext('2d');
 function cellSpacing(fontSize: number): number {
-  const w = fontSize * 0.6 * (window.devicePixelRatio || 1);
+  const dpr = window.devicePixelRatio || 1;
+  let w = fontSize * 0.6 * dpr;
+  if (measureCtx) {
+    measureCtx.font = `${fontSize * dpr}px ${termFamily()}`;
+    w = measureCtx.measureText('W').width || w;
+  }
   return w - Math.floor(w) >= 0.5 ? 1 : 0;
 }
 
@@ -728,7 +758,7 @@ darkQuery.addEventListener('change', () => applyTheme(true));
 
 /* ------------------------------------------------------------- note font */
 const NOTE_FONTS: Record<NoteFont, string> = {
-  geist: 'Geist', inter: 'Inter', 'jetbrains-mono': 'JetBrains Mono', 'ibm-plex-mono': 'IBM Plex Mono',
+  geist: 'Geist', inter: 'Inter', poppins: 'Poppins', 'jetbrains-mono': 'JetBrains Mono', 'ibm-plex-mono': 'IBM Plex Mono',
 };
 function applyNoteFont(): void {
   const f: NoteFont = settings.noteFont in NOTE_FONTS ? settings.noteFont : 'geist';
@@ -753,12 +783,115 @@ for (const o of document.querySelectorAll<HTMLElement>('[data-font-opt]')) {
   });
 }
 
+const tabStrip = $('#tabs');
+let tabDragKey: number | null = null;   // tab being dragged, so a re-render mid-drag keeps its placeholder
+
+// Fade the strip's edges while there are more tabs scrolled off that side.
+function updateTabFades(): void {
+  const s = tabStrip;
+  const more = s.scrollWidth - s.clientWidth;
+  s.style.setProperty('--fade-l', s.scrollLeft > 1 ? '28px' : '0px');
+  // Tabs hidden off to the left: show a ‹ before the strip that pages back to them.
+  const left = $('#tabsLeftBtn');
+  const moreLeft = s.scrollLeft > 1;
+  if (left.hidden === moreLeft) left.hidden = !moreLeft;
+  const moreRight = more - s.scrollLeft > 1;
+  s.style.setProperty('--fade-r', moreRight ? '28px' : '0px');
+  const btn = $('#newTabBtn');
+  if (btn.classList.contains('more') !== moreRight) {
+    btn.classList.toggle('more', moreRight);
+    btn.title = moreRight ? 'Show more tabs' : 'New agent terminal (Ctrl+T)';
+    if (moreRight) closeMenu();
+  }
+}
+
+// Smooth, frame-synced scrolling for the tab strip. It eases toward a target on every
+// display frame (requestAnimationFrame runs at the monitor's rate, so 120/144 Hz screens
+// get 120/144 steps a second), and the easing is time-based so speed doesn't depend on
+// the frame rate. Wheel notches add to the target, so fast spins glide instead of jumping.
+const tabScroll = { pos: 0, target: 0, frame: 0, last: 0 };
+function tabScrollMax(): number { return Math.max(0, tabStrip.scrollWidth - tabStrip.clientWidth); }
+function stepTabScroll(now: number): void {
+  const st = tabScroll;
+  const dt = st.last ? Math.min(now - st.last, 48) : 1000 / 120;
+  st.last = now;
+  const d = st.target - st.pos;
+  if (Math.abs(d) < 0.25) {
+    tabStrip.scrollLeft = st.pos = st.target;
+    st.frame = 0; st.last = 0;
+    return;
+  }
+  st.pos += d * (1 - Math.exp(-dt / 60));   // ~60 ms time constant: quick but soft
+  tabStrip.scrollLeft = st.pos;
+  st.frame = requestAnimationFrame(stepTabScroll);
+}
+function scrollTabsTo(left: number): void {
+  const st = tabScroll;
+  if (!st.frame) st.pos = tabStrip.scrollLeft;   // start from where the strip really is
+  st.target = Math.min(Math.max(left, 0), tabScrollMax());
+  if (!st.frame) st.frame = requestAnimationFrame(stepTabScroll);
+}
+function scrollTabsBy(dx: number): void {
+  scrollTabsTo((tabScroll.frame ? tabScroll.target : tabStrip.scrollLeft) + dx);
+}
+function stopTabScroll(): void {
+  if (tabScroll.frame) cancelAnimationFrame(tabScroll.frame);
+  tabScroll.frame = 0; tabScroll.last = 0;
+}
+
+// Scroll the strip just enough to show a tab.
+function revealTab(key: number | null, smooth = true): void {
+  const el = key == null ? null : tabStrip.querySelector<HTMLElement>(`.tab[data-key="${key}"]`);
+  if (!el) return;
+  const pad = 28;
+  const s = tabStrip;
+  let to = s.scrollLeft;
+  if (el.offsetLeft - pad < s.scrollLeft) to = el.offsetLeft - pad;
+  else if (el.offsetLeft + el.offsetWidth + pad > s.scrollLeft + s.clientWidth) to = el.offsetLeft + el.offsetWidth + pad - s.clientWidth;
+  if (to === s.scrollLeft) return;
+  if (smooth) scrollTabsTo(to); else { stopTabScroll(); s.scrollLeft = to; }
+}
+
+/* --------------------------------------------------------- terminal font */
+function applyTermFontUI(): void {
+  const f = termFontKey();
+  for (const o of document.querySelectorAll<HTMLElement>('[data-term-font-opt]')) {
+    const on = o.dataset.termFontOpt === f;
+    o.classList.toggle('active', on);
+    o.setAttribute('aria-checked', String(on));
+  }
+}
+async function setTermFont(font: TermFont): Promise<void> {
+  if (termFontKey() === font) return;
+  settings.termFont = font;
+  applyTermFontUI();
+  await loadTermFont();
+  for (const t of tabs.values()) {
+    t.term.options.fontFamily = termFamily();
+    t.term.options.letterSpacing = cellSpacing(t.term.options.fontSize || 13);
+    fitTab(t);
+  }
+  await api.settings.set({ termFont: font });
+  toast(`Terminal font: ${TERM_FONT_NAMES[font]}`);
+}
+for (const o of document.querySelectorAll<HTMLElement>('[data-term-font-opt]')) {
+  const name = o.querySelector<HTMLElement>('.font-name');
+  if (name) name.style.fontFamily = TERM_FONTS[o.dataset.termFontOpt as TermFont];
+  o.addEventListener('click', (e) => { if (!(e.target as Element).closest('.font-link')) void setTermFont(o.dataset.termFontOpt as TermFont); });
+  o.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void setTermFont(o.dataset.termFontOpt as TermFont); }
+  });
+}
+
 function renderTabs(): void {
-  $('#tabs').innerHTML = [...tabs.values()].map((t) => `<div class="tab ${t.key === activeKey ? 'active' : ''} ${t.exited ? 'exited' : ''}" data-key="${t.key}" title="${escapeHtml(t.cwd || '')}">
+  const scroll = tabScroll.frame ? tabScroll.pos : tabStrip.scrollLeft;
+  tabStrip.innerHTML = [...tabs.values()].map((t) => `<div class="tab ${t.key === activeKey ? 'active' : ''} ${t.exited ? 'exited' : ''} ${t.key === tabDragKey ? 'drag-placeholder' : ''}" data-key="${t.key}" title="${escapeHtml(t.cwd ? `${t.cwd} · drag to move` : 'Drag to move')}">
       ${logoSvg(t.kind, 14)}${escapeHtml(t.title)}
       <span class="x" data-close="${t.key}"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
     </div>`).join('');
-  for (const el of document.querySelectorAll<HTMLElement>('.tab')) {
+  tabStrip.scrollLeft = scroll;
+  updateTabFades();
+  for (const el of tabStrip.querySelectorAll<HTMLElement>('.tab')) {
     el.addEventListener('mousedown', (e) => {
       if (e.button === 1) { e.preventDefault(); closeTab(Number(el.dataset.key)); }
     });
@@ -769,6 +902,147 @@ function renderTabs(): void {
   }
   $('#launcher').hidden = tabs.size > 0;
 }
+
+// Mouse wheel scrolls the tab strip sideways and glides; touchpad swipes follow the
+// fingers 1:1, since they already arrive as many small, smooth steps.
+tabStrip.addEventListener('wheel', (e) => {
+  if (tabStrip.scrollWidth <= tabStrip.clientWidth) return;
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (!d) return;
+  e.preventDefault();
+  const px = e.deltaMode === 1 ? d * 32 : e.deltaMode === 2 ? d * tabStrip.clientWidth : d;
+  const notch = e.deltaMode !== 0 || (Math.abs(px) >= 50 && Number.isInteger(px));
+  if (notch) scrollTabsBy(px * 1.2);
+  else { stopTabScroll(); tabStrip.scrollLeft += px; }
+}, { passive: false });
+tabStrip.addEventListener('scroll', updateTabFades, { passive: true });
+new ResizeObserver(updateTabFades).observe(tabStrip);
+
+// Drag a tab sideways to move it. Same approach as the notes list: pointer events
+// (the webview reserves HTML drag-and-drop for file drops), a floating ghost, and a
+// placeholder that slides into place.
+(() => {
+  const strip = tabStrip;
+  let press: { key: number; x: number; y: number; id: number } | null = null;
+  let drag: { ghost: HTMLElement; offX: number; x: number; frame: number } | null = null;
+  let landing = false;   // the ghost is gliding into its slot after a drop
+  let swallowClick = false;
+
+  // Where the ghost's left edge goes for the pointer at x: it slides along the strip only.
+  const ghostX = (x: number) => {
+    const r = strip.getBoundingClientRect();
+    return Math.min(Math.max(x - drag!.offX, r.left), r.right - drag!.ghost.offsetWidth);
+  };
+  const placeholder = () => strip.querySelector<HTMLElement>(`.tab[data-key="${tabDragKey}"]`);
+
+  const flip = (move: () => void) => {
+    const kids = [...strip.children] as HTMLElement[];
+    const before = new Map(kids.map((k) => [k, k.getBoundingClientRect().left]));
+    move();
+    for (const k of kids) {
+      if (k.dataset.key === String(tabDragKey)) continue;
+      const dx = before.get(k)! - k.getBoundingClientRect().left;
+      if (!dx) continue;
+      k.style.transition = 'none';
+      k.style.transform = `translateX(${dx}px)`;
+      requestAnimationFrame(() => { k.style.transition = 'transform 220ms cubic-bezier(.2, .9, .25, 1)'; k.style.transform = ''; });
+    }
+  };
+
+  const place = () => {
+    const el = placeholder();
+    if (!drag || !el) return;
+    const kids = ([...strip.children] as HTMLElement[]).filter((k) => k !== el);
+    let target: HTMLElement | null = null;
+    for (const k of kids) {
+      const r = k.getBoundingClientRect();
+      if (drag.x < r.left + r.width / 2) { target = k; break; }
+    }
+    if (target ? el.nextElementSibling === target : strip.lastElementChild === el) return;
+    flip(() => strip.insertBefore(el, target));
+    // Keep the tab map in the on-screen order so re-renders and Ctrl+Tab follow it.
+    const order = ([...strip.children] as HTMLElement[]).map((k) => Number(k.dataset.key));
+    const entries = order.map((k) => [k, tabs.get(k)] as const).filter((p): p is readonly [number, Tab] => !!p[1]);
+    if (entries.length === tabs.size) { tabs.clear(); for (const [k, t] of entries) tabs.set(k, t); }
+  };
+
+  // Near either end of the strip, scroll it so tabs further along can be reached.
+  const tick = () => {
+    if (!drag) return;
+    const r = strip.getBoundingClientRect();
+    const edge = 40;
+    if (drag.x < r.left + edge) strip.scrollLeft -= (r.left + edge - drag.x) / 4;
+    else if (drag.x > r.right - edge) strip.scrollLeft += (drag.x - (r.right - edge)) / 4;
+    drag.ghost.style.transform = `translate3d(${ghostX(drag.x)}px, 0, 0)`;
+    place();
+    drag.frame = requestAnimationFrame(tick);
+  };
+
+  const start = (e: PointerEvent) => {
+    const el = strip.querySelector<HTMLElement>(`.tab[data-key="${press!.key}"]`);
+    if (!el) { press = null; return; }
+    const r = el.getBoundingClientRect();
+    const ghost = el.cloneNode(true) as HTMLElement;
+    ghost.classList.add('tab-ghost');
+    ghost.style.width = `${r.width}px`;
+    ghost.style.left = '0px';
+    ghost.style.top = `${r.top}px`;
+    ghost.style.transform = `translate3d(${r.left}px, 0, 0)`;
+    document.body.appendChild(ghost);
+    stopTabScroll();
+    tabDragKey = press!.key;
+    el.classList.add('drag-placeholder');
+    document.body.classList.add('tab-dragging');
+    drag = { ghost, offX: press!.x - r.left, x: e.clientX, frame: 0 };
+    drag.frame = requestAnimationFrame(tick);
+  };
+
+  const finish = () => {
+    if (!drag) return;
+    cancelAnimationFrame(drag.frame);
+    const { ghost } = drag;
+    document.body.classList.remove('tab-dragging');
+    drag = null;
+    // Glide the ghost into the tab's new slot, then swap the real tab back in.
+    const slot = placeholder()?.getBoundingClientRect();
+    const land = () => {
+      if (!landing) return;
+      landing = false;
+      ghost.remove();
+      const key = tabDragKey;
+      tabDragKey = null;
+      renderTabs();
+      revealTab(key);
+    };
+    landing = true;
+    if (slot) {
+      ghost.classList.add('landing');
+      ghost.style.transform = `translate3d(${slot.left}px, 0, 0)`;
+      ghost.addEventListener('transitionend', land, { once: true });
+      setTimeout(land, 260);   // in case transitionend never fires (it was already in place)
+    } else land();
+  };
+
+  strip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const el = (e.target as Element).closest<HTMLElement>('.tab');
+    if (!el || (e.target as Element).closest('[data-close]')) return;
+    press = { key: Number(el.dataset.key), x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (press && !drag && !landing && e.pointerId === press.id && Math.abs(e.clientX - press.x) > 5) start(e);
+    if (drag) drag.x = e.clientX;   // the frame loop moves the ghost, once per display frame
+  });
+  window.addEventListener('pointerup', () => {
+    if (drag) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); finish(); }
+    press = null;
+  });
+  window.addEventListener('pointercancel', () => { finish(); press = null; });
+  window.addEventListener('blur', () => { finish(); press = null; });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag) { e.stopPropagation(); finish(); press = null; } }, true);
+  // The click that ends a drag shouldn't also switch tabs.
+  strip.addEventListener('click', (e) => { if (swallowClick) { e.stopPropagation(); e.preventDefault(); swallowClick = false; } }, true);
+})();
 
 function fitTab(t: Tab | undefined): void {
   if (!t || !t.host.classList.contains('active')) return;
@@ -782,6 +1056,7 @@ function activateTab(key: number): void {
   activeKey = key;
   for (const t of tabs.values()) t.host.classList.toggle('active', t.key === key);
   renderTabs();
+  revealTab(key);
   const t = tabs.get(key);
   if (t) requestAnimationFrame(() => { fitTab(t); t.term.focus(); });
 }
@@ -794,15 +1069,32 @@ function onTermExit(t: Tab, id: number): void {
   renderTabs();
 }
 
+// Claude Code paints its "⏵⏵ bypass permissions on" footer in its error red. In Amber that
+// mode is a setting you chose on purpose, so recolor it green. Only that phrase is touched:
+// a green foreground goes in front of it, and any color change inside it is dropped.
+const SGR_FG = /\x1b\[38;[0-9;]*m|\x1b\[3[0-79]m|\x1b\[9[0-7]m/g;
+const BYPASS = /(?:[⏵▶►▸»>]{2}(?:\x1b\[[0-9;]*m)*\s?(?:\x1b\[[0-9;]*m)*)?bypass permissions on/g;
+function bypassGreen(): string {
+  return currentTheme() === 'dark' ? '\x1b[38;2;98;211;155m' : '\x1b[38;2;44;138;78m';
+}
+function claudeOutputFilter(): (bytes: Uint8Array) => string | Uint8Array {
+  const dec = new TextDecoder('utf-8');
+  return (bytes) => {
+    const s = dec.decode(bytes, { stream: true });
+    return s.includes('bypass permissions on') ? s.replace(BYPASS, (m) => bypassGreen() + m.replace(SGR_FG, '')) : s;
+  };
+}
+
 async function spawnPty(t: Tab): Promise<void> {
   t.exited = false;
+  const filter = t.kind === 'claude' ? claudeOutputFilter() : null;
   t.early = [];
   let myId = -1;
   try {
     const { id, cwd } = await api.term.create(
       { kind: t.kind, cols: t.term.cols, rows: t.term.rows, dark: currentTheme() === 'dark' },
       {
-        onData: (bytes) => { if (tabs.has(t.key)) t.term.write(bytes); },
+        onData: (bytes) => { if (tabs.has(t.key)) t.term.write(filter ? filter(bytes) : bytes); },
         onExit: () => onTermExit(t, myId),
       },
     );
@@ -853,6 +1145,7 @@ async function smartPaste(t: Tab): Promise<void> {
 }
 
 async function openTab(kind: string): Promise<void> {
+  await loadTermFont();
   const a = agentOf(kind);
   const key = ++keySeq;
   const host = document.createElement('div');
@@ -860,7 +1153,7 @@ async function openTab(kind: string): Promise<void> {
   $('#termStack').appendChild(host);
 
   const term = new Terminal({
-    fontFamily: TERM_FONT,
+    fontFamily: termFamily(),
     fontSize: settings.fontSize || 13,
     fontWeight: '400',
     fontWeightBold: '600',
@@ -975,7 +1268,15 @@ function openMenu(): void {
 function closeMenu(): void { $('#agentMenu').classList.remove('open'); }
 $('#newTabBtn').addEventListener('click', (e) => {
   e.stopPropagation();
+  // As a ›, page the tab strip toward its end instead of opening the menu.
+  if ($('#newTabBtn').classList.contains('more')) {
+    scrollTabsBy(Math.max(120, tabStrip.clientWidth * 0.8));
+    return;
+  }
   if ($('#agentMenu').classList.contains('open')) closeMenu(); else openMenu();
+});
+$('#tabsLeftBtn').addEventListener('click', () => {
+  scrollTabsBy(-Math.max(120, tabStrip.clientWidth * 0.8));
 });
 document.addEventListener('click', (e) => { if (!(e.target as Element).closest('.new-tab')) closeMenu(); });
 
@@ -1247,6 +1548,7 @@ async function loadFonts(): Promise<void> {
       : 'Applies instantly. System follows your desktop setting.';
   applyTheme(false);
   applyNoteFont();
+  applyTermFontUI();
   $('#themeToggle').addEventListener('click', () => void setTheme(currentTheme() === 'dark' ? 'light' : 'dark'));
   for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) {
     b.addEventListener('click', () => void setTheme(b.dataset.themeOpt as ThemeSetting));

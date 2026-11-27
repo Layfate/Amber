@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="titlebar" data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region><img class="logo" src="./logo.png" alt="" draggable="false" data-tauri-drag-region /> Amber</div>
+    <div class="brand" data-tauri-drag-region><img class="logo" src="./logo.png" alt="" draggable="false" data-tauri-drag-region title="Amber" /></div>
     <div class="title-center" id="titleCenter" data-tauri-drag-region></div>
     <div class="title-actions">
       <button class="icon-btn" id="toggleNotes" title="Toggle notepad (Ctrl+1)">
@@ -92,10 +92,14 @@
     <!-- ============================ TERMINAL =========================== -->
     <section class="pane term-pane" id="termPane">
       <div class="tabbar">
+        <button class="icon-btn tabs-left" id="tabsLeftBtn" title="Show earlier tabs" tabindex="-1" hidden>
+          <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
         <div class="tabs" id="tabs"></div>
         <div class="new-tab">
           <button class="icon-btn" id="newTabBtn" title="New agent terminal (Ctrl+T)">
-            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <svg class="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <svg class="i-more" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
           </button>
           <div class="menu" id="agentMenu"></div>
         </div>
@@ -205,6 +209,10 @@
                 <span class="font-name">Inter</span><span class="font-kind">Sans</span>
                 <a href="#" class="font-link" data-href="https://rsms.me/inter/" title="About Inter">↗</a>
               </div>
+              <div class="font-opt" role="radio" tabindex="0" data-font-opt="poppins">
+                <span class="font-name">Poppins</span><span class="font-kind">Sans</span>
+                <a href="#" class="font-link" data-href="https://fonts.google.com/specimen/Poppins" title="About Poppins">↗</a>
+              </div>
               <div class="font-opt" role="radio" tabindex="0" data-font-opt="jetbrains-mono">
                 <span class="font-name">JetBrains Mono</span><span class="font-kind">Mono</span>
                 <a href="#" class="font-link" data-href="https://www.jetbrains.com/lp/mono/" title="About JetBrains Mono">↗</a>
@@ -215,6 +223,32 @@
               </div>
             </div>
             <div class="hint">The typeface of your notes. Applies instantly.</div>
+          </div>
+          <div class="field">
+            <div class="label">Terminal font</div>
+            <div class="font-list" role="radiogroup" aria-label="Terminal font">
+              <div class="font-opt" role="radio" tabindex="0" data-term-font-opt="jetbrains-mono">
+                <span class="font-name">JetBrains Mono</span><span class="font-kind">Default</span>
+                <a href="#" class="font-link" data-href="https://www.jetbrains.com/lp/mono/" title="About JetBrains Mono">↗</a>
+              </div>
+              <div class="font-opt" role="radio" tabindex="0" data-term-font-opt="cascadia-code">
+                <span class="font-name">Cascadia Code</span><span class="font-kind">Windows Terminal</span>
+                <a href="#" class="font-link" data-href="https://github.com/microsoft/cascadia-code" title="About Cascadia Code">↗</a>
+              </div>
+              <div class="font-opt" role="radio" tabindex="0" data-term-font-opt="fira-code">
+                <span class="font-name">Fira Code</span><span class="font-kind">Ligatures</span>
+                <a href="#" class="font-link" data-href="https://github.com/tonsky/FiraCode" title="About Fira Code">↗</a>
+              </div>
+              <div class="font-opt" role="radio" tabindex="0" data-term-font-opt="geist-mono">
+                <span class="font-name">Geist Mono</span><span class="font-kind">Mono</span>
+                <a href="#" class="font-link" data-href="https://vercel.com/font" title="About Geist Mono">↗</a>
+              </div>
+              <div class="font-opt" role="radio" tabindex="0" data-term-font-opt="ibm-plex-mono">
+                <span class="font-name">IBM Plex Mono</span><span class="font-kind">Mono</span>
+                <a href="#" class="font-link" data-href="https://www.ibm.com/plex/" title="About IBM Plex Mono">↗</a>
+              </div>
+            </div>
+            <div class="hint">The typeface of the terminals. Applies instantly to open tabs too.</div>
           </div>
           <div class="field">
             <div class="label">Terminal font size</div>
