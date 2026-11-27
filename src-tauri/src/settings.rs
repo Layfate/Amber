@@ -29,6 +29,12 @@ pub struct Settings {
     pub split: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f64>,
+    /// Notes pinned to the top of the list, in their pinned order.
+    pub pinned_notes: Vec<String>,
+    /// The note list's hand-arranged order (used when note_sort is "custom").
+    pub note_order: Vec<String>,
+    /// "recent" | "name" | "custom"
+    pub note_sort: String,
 }
 
 impl Default for Settings {
@@ -45,6 +51,9 @@ impl Default for Settings {
             theme: "system".into(),
             split: 0.5,
             sidebar_width: None,
+            pinned_notes: Vec::new(),
+            note_order: Vec::new(),
+            note_sort: "recent".into(),
         }
     }
 }

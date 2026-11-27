@@ -7,6 +7,10 @@
  * It mirrors the parts of the <textarea> API the app uses — value, selectionStart,
  * selectionEnd, setSelectionRange, focus, scrollTop, addEventListener — so the rest
  * of the app (autosave, stats, Send to AI, live sync) works unchanged.
+ *
+ * Undo/redo is Amber's own: image inserts, removals and multi-line pastes rebuild the
+ * DOM, which wipes the browser's native undo stack, so every edit is recorded here
+ * as a (text, selection) snapshot and Ctrl+Z / Ctrl+Y walk through those.
  */
 const IMG_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/;
 const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
@@ -23,11 +27,20 @@ export interface NoteEditorOptions {
 }
 
 type Pos = { node: Node; off: number };
+type Snapshot = { value: string; sel: [number, number] };
+interface History { stack: Snapshot[]; index: number; lastAt: number; lastKind: string }
+
+const HISTORY_MAX = 500;
+const COALESCE_MS = 900;   // typing closer together than this undoes as one step
 
 export class NoteEditor {
   readonly el: HTMLElement;
   private opts: NoteEditorOptions;
   private _sel: [number, number] = [0, 0];
+  private _hist: History = NoteEditor._freshHistory('');
+  private _docs = new Map<string, History>();
+  private _docKey: string | null = null;
+  private _restoring = false;
 
   constructor(el: HTMLElement, opts: NoteEditorOptions) {
     this.el = el;
@@ -41,7 +54,16 @@ export class NoteEditor {
       this._sel = this._readSelection();
       el.dispatchEvent(new Event('select'));
     });
-    el.addEventListener('input', () => { this._normalize(); this._updateEmpty(); });
+    el.addEventListener('input', (e) => {
+      this._normalize();
+      this._updateEmpty();
+      if (!this._restoring) this._record((e as InputEvent).inputType || 'structural');
+    });
+    // Browser-initiated undo (e.g. from a menu) goes through Amber's history too.
+    el.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'historyUndo') { e.preventDefault(); this.undo(); }
+      else if (e.inputType === 'historyRedo') { e.preventDefault(); this.redo(); }
+    });
     el.addEventListener('keydown', (e) => this._onKeyDown(e));
     el.addEventListener('paste', (e) => void this._onPaste(e));
     el.addEventListener('copy', (e) => this._onCopy(e, false));
@@ -80,6 +102,107 @@ export class NoteEditor {
     this.el.addEventListener(type, fn);
   }
   get selectedText(): string { const [s, e] = this._currentSel(); return this.value.slice(s, e); }
+
+  /* ---------------------------------------------------------------- history */
+  /** Show a document; `key` keeps each note's undo history while switching notes. */
+  load(text: string, key: string | null = null): void {
+    if (this._docKey !== null) this._docs.set(this._docKey, this._hist);
+    this.value = text;
+    const value = this.value;
+    const kept = key !== null ? this._docs.get(key) : undefined;
+    this._hist = kept && kept.stack[kept.index].value === value ? kept : NoteEditor._freshHistory(value);
+    this._hist.lastKind = '';
+    this._docKey = key;
+  }
+  /** A note was renamed: carry its history over to the new name. */
+  renameDoc(oldKey: string, newKey: string): void {
+    if (this._docKey === oldKey) this._docKey = newKey;
+    const h = this._docs.get(oldKey);
+    if (h) { this._docs.delete(oldKey); this._docs.set(newKey, h); }
+  }
+  forgetDoc(key: string): void {
+    this._docs.delete(key);
+    if (this._docKey === key) this._docKey = null;
+  }
+  /** Replace the text from outside (e.g. an agent edited the file) as one undoable step. */
+  replaceAll(text: string, sel?: [number, number]): void {
+    this.value = text;
+    if (sel) this.setSelectionRange(Math.min(sel[0], text.length), Math.min(sel[1], text.length));
+    this._record('external');
+  }
+  undo(): boolean { return this._go(-1); }
+  redo(): boolean { return this._go(1); }
+
+  private static _freshHistory(value: string): History {
+    return { stack: [{ value, sel: [0, 0] }], index: 0, lastAt: 0, lastKind: '' };
+  }
+  private _record(kind: string): void {
+    const h = this._hist;
+    const value = this.value;
+    const sel = this._readSelection();
+    const cur = h.stack[h.index];
+    if (value === cur.value) { cur.sel = sel; return; }
+    const now = Date.now();
+    // A run of plain typing (or of plain deleting) undoes as one step; typing the first
+    // space after a word starts a new step, like most editors.
+    const typing = kind === 'insertText' || kind.startsWith('deleteContent');
+    const startsWord = kind === 'insertText' && /\s/.test(value.charAt(sel[0] - 1)) && !/\s/.test(cur.value.charAt(cur.sel[0] - 1));
+    const coalesce = typing && kind === h.lastKind && now - h.lastAt < COALESCE_MS &&
+      h.index > 0 && h.index === h.stack.length - 1 && !startsWord;
+    h.stack.length = h.index + 1;           // a new edit drops the redo branch
+    if (coalesce) h.stack[h.index] = { value, sel };
+    else {
+      h.stack.push({ value, sel });
+      if (h.stack.length > HISTORY_MAX) h.stack.splice(0, h.stack.length - HISTORY_MAX);
+      h.index = h.stack.length - 1;
+    }
+    h.lastAt = now;
+    h.lastKind = typing ? kind : '';
+  }
+  private _go(dir: -1 | 1): boolean {
+    const h = this._hist;
+    const to = h.index + dir;
+    if (to < 0 || to >= h.stack.length) return false;
+    const from = h.stack[h.index];
+    const snap = h.stack[to];
+    h.index = to;
+    h.lastKind = '';
+    const top = this.el.scrollTop;
+    this.value = snap.value;
+    this.el.scrollTop = top;
+    this.focus();
+    // Undo leaves the caret at the end of what came back; redo restores that edit's selection.
+    if (dir < 0) this.setSelectionRange(this._changeEnd(from.value, snap.value));
+    else this.setSelectionRange(snap.sel[0], snap.sel[1]);
+    this._revealCaret();
+    this._restoring = true;
+    try { this._emitInput(); } finally { this._restoring = false; }
+    return true;
+  }
+  /** Where the changed region ends in `b`, comparing it with `a`. */
+  private _changeEnd(a: string, b: string): number {
+    let i = 0;
+    const n = Math.min(a.length, b.length);
+    while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+    let ea = a.length, eb = b.length;
+    while (ea > i && eb > i && a.charCodeAt(ea - 1) === b.charCodeAt(eb - 1)) { ea--; eb--; }
+    return eb;
+  }
+  private _revealCaret(): void {
+    const sel = window.getSelection();
+    if (!sel?.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    let rect = r.getBoundingClientRect();
+    if (!rect.height) {
+      const c = r.startContainer;
+      const node = c.nodeType === 1 ? ((c as Element).childNodes[r.startOffset] ?? c) : c.parentElement;
+      if (node && node.nodeType === 1) rect = (node as Element).getBoundingClientRect();
+    }
+    if (!rect.height) return;
+    const box = this.el.getBoundingClientRect();
+    if (rect.top < box.top + 8) this.el.scrollTop -= box.top + 8 - rect.top;
+    else if (rect.bottom > box.bottom - 8) this.el.scrollTop += rect.bottom - (box.bottom - 8);
+  }
 
   /** Insert an image line at the caret (splitting the current line if needed). */
   insertImage(src: string, alt = ''): void {
@@ -298,10 +421,16 @@ export class NoteEditor {
     }
   }
   private _onKeyDown(e: KeyboardEvent): void {
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && !e.altKey && (k === 'z' || k === 'y')) {
+      e.preventDefault();
+      this._selectBlock(null);
+      if (k === 'y' || e.shiftKey) this.redo(); else this.undo();
+      return;
+    }
     const block = this._selectedBlock();
     if (block) {
-      const k = e.key.toLowerCase();
-      const mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); this.removeBlock(block); return; }
       if (mod && k === 'c' && this.opts.onCopyImage) { e.preventDefault(); this.opts.onCopyImage(block.dataset.src || ''); return; }
       if (mod && k === 'x' && this.opts.onCopyImage) { e.preventDefault(); this.opts.onCopyImage(block.dataset.src || ''); this.removeBlock(block); return; }

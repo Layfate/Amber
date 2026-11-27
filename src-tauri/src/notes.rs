@@ -75,6 +75,8 @@ pub struct NoteInfo {
     name: String,
     file: String,
     mtime: f64,
+    /// File size in bytes.
+    size: u64,
     preview: String,
 }
 
@@ -101,7 +103,7 @@ pub fn notes_list(state: State<AppState>) -> Res<Vec<NoteInfo>> {
             let stem_len = if lower.ends_with(".md") { file.len() - 3 } else if lower.ends_with(".txt") { file.len() - 4 } else { return None };
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
             let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs_f64() * 1000.0;
-            Some(NoteInfo { name: file[..stem_len].to_string(), preview: preview_of(&e.path()), file, mtime })
+            Some(NoteInfo { name: file[..stem_len].to_string(), preview: preview_of(&e.path()), file, mtime, size: meta.len() })
         })
         .collect();
     out.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
