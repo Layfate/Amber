@@ -3,7 +3,7 @@
 # Amber
 
 A simple, modern notepad with AI agent terminals built in.
-Built with **Rust and Tauri 2**: a small native app that starts fast and uses little memory.
+Built with **Rust and Tauri 2**: about a 3 MB download, with the AI agent written in Rust too.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/claude-light.png">
@@ -34,6 +34,26 @@ The built-in agent (`agent/`, a small Rust program bundled with Amber) can run s
 | <img src="assets/screenshots/launcher.png" alt="The Start an agent screen with Claude Code, Codex, Grok, Ollama, OpenRouter and shell tiles"> | <img src="assets/screenshots/settings.png" alt="The settings dialog in the light theme"> |
 
 Screenshots come from the real app at 2x.
+
+## Benchmarks
+
+<p align="center"><img src="assets/benchmarks.gif" width="900" alt="Bar charts comparing the Electron build and the Rust + Tauri build of Amber on Windows: download 104 MB vs 3.2 MB, size on disk 313 MB vs 9.5 MB, start-up 311 ms vs 401 ms, private memory 175 MB vs 211 MB"></p>
+
+Amber's earlier Electron build against this Rust + Tauri build, on Windows 11 (median of 5 runs, lower is better):
+
+| | Electron build | Rust + Tauri build |
+|---|---|---|
+| Windows installer | 104 MB | **3.2 MB** |
+| Size on disk | 313 MB | **9.5 MB** |
+| Launch until the notes list is ready | **311 ms** | 401 ms |
+| Memory, private, idle | **175 MB** | 211 MB |
+| Memory, private, with a PowerShell tab | 283 MB | **279 MB** |
+
+The big win is size: about 30x smaller to download and keep. Start-up and memory are close, because on Windows
+both builds run Chromium (Tauri uses the WebView2 runtime that ships with Windows instead of bundling its own).
+Memory is the private memory of the whole process tree (app, web view and helper processes).
+Both builds used the same two demo notes and throwaway settings; start-up was timed from launching the
+executable until the page showed the notes list, polled over the DevTools protocol.
 
 ## Download
 
