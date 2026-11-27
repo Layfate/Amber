@@ -3,7 +3,7 @@
 # Amber
 
 A simple, modern notepad with AI agent terminals built in.
-Built with **Rust and Tauri 2**: a 3 MB download that opens about as fast as Windows Notepad.
+Built with **Rust and Tauri 2**: a small native app, about a 3 MB download.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/claude-light.png">
@@ -34,26 +34,6 @@ The built-in agent (`agent/`, a small Rust program bundled with Amber) can run s
 | <img src="assets/screenshots/launcher.png" alt="The Start an agent screen with Claude Code, Codex, Grok, Ollama, OpenRouter and shell tiles"> | <img src="assets/screenshots/settings.png" alt="The settings dialog in the light theme"> |
 
 Screenshots come from the real app at 2x.
-
-## Benchmarks
-
-<p align="center"><img src="assets/benchmarks.gif" width="900" alt="Bar charts comparing Amber with Windows Notepad on Windows 11: start-up 420 ms vs 407 ms, memory in Task Manager 89 MB vs 107 MB, size on disk 9.5 MB vs 17.6 MB, committed memory 229 MB vs 172 MB"></p>
-
-Amber 1.0.0 next to the Notepad that comes with Windows 11 (Notepad 11.2609), median of 5 runs, lower is better:
-
-| | Windows Notepad | Amber |
-|---|---|---|
-| Launch until the window is ready | 407 ms | 420 ms |
-| Memory, as Task Manager shows it (private working set) | 107 MB | **89 MB** |
-| Size on disk | 17.6 MB | **9.5 MB** |
-| Committed memory (private) | **172 MB** | 229 MB |
-| Download | built into Windows | 3.2 MB installer |
-
-Amber opens about as fast as Notepad and shows less memory in Task Manager, while also running AI agent terminals.
-It commits more memory, because its window is a web view (WebView2, which is built into Windows and not counted in the size above).
-How it was measured: each app was started fresh, timed until its main window was visible (Amber only shows its window
-once the notes list has loaded), and measured after 5 seconds idle, counting every process the app started.
-Amber used two short demo notes; Notepad opened with an empty document.
 
 ## Download
 
