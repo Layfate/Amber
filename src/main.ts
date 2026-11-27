@@ -1,5 +1,9 @@
 import '@fontsource-variable/geist';
 import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/inter';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '@fontsource/ibm-plex-mono/600.css';
 import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 
@@ -7,7 +11,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { api, type NoteInfo, type NoteSort, type Settings, type ThemeSetting } from './api';
+import { api, type NoteFont, type NoteInfo, type NoteSort, type Settings, type ThemeSetting } from './api';
 import { Galaxy, type GalaxyNote } from './galaxy';
 import { logoSvg } from './logos';
 import { NoteEditor } from './note-editor';
@@ -722,6 +726,33 @@ async function setTheme(theme: ThemeSetting): Promise<void> {
 }
 darkQuery.addEventListener('change', () => applyTheme(true));
 
+/* ------------------------------------------------------------- note font */
+const NOTE_FONTS: Record<NoteFont, string> = {
+  geist: 'Geist', inter: 'Inter', 'jetbrains-mono': 'JetBrains Mono', 'ibm-plex-mono': 'IBM Plex Mono',
+};
+function applyNoteFont(): void {
+  const f: NoteFont = settings.noteFont in NOTE_FONTS ? settings.noteFont : 'geist';
+  document.documentElement.dataset.noteFont = f;
+  for (const o of document.querySelectorAll<HTMLElement>('[data-font-opt]')) {
+    const on = o.dataset.fontOpt === f;
+    o.classList.toggle('active', on);
+    o.setAttribute('aria-checked', String(on));
+  }
+}
+async function setNoteFont(font: NoteFont): Promise<void> {
+  if (settings.noteFont === font) return;
+  settings.noteFont = font;
+  applyNoteFont();
+  await api.settings.set({ noteFont: font });
+  toast(`Note font: ${NOTE_FONTS[font]}`);
+}
+for (const o of document.querySelectorAll<HTMLElement>('[data-font-opt]')) {
+  o.addEventListener('click', (e) => { if (!(e.target as Element).closest('.font-link')) void setNoteFont(o.dataset.fontOpt as NoteFont); });
+  o.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void setNoteFont(o.dataset.fontOpt as NoteFont); }
+  });
+}
+
 function renderTabs(): void {
   $('#tabs').innerHTML = [...tabs.values()].map((t) => `<div class="tab ${t.key === activeKey ? 'active' : ''} ${t.exited ? 'exited' : ''}" data-key="${t.key}" title="${escapeHtml(t.cwd || '')}">
       ${logoSvg(t.kind, 14)}${escapeHtml(t.title)}
@@ -1215,6 +1246,7 @@ async function loadFonts(): Promise<void> {
     : isWin() ? 'Applies instantly. System follows your Windows setting.'
       : 'Applies instantly. System follows your desktop setting.';
   applyTheme(false);
+  applyNoteFont();
   $('#themeToggle').addEventListener('click', () => void setTheme(currentTheme() === 'dark' ? 'light' : 'dark'));
   for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) {
     b.addEventListener('click', () => void setTheme(b.dataset.themeOpt as ThemeSetting));

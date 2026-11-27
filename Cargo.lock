@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "amber"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "arboard",
  "chrono",
@@ -66,12 +66,13 @@ dependencies = [
 
 [[package]]
 name = "amber-agent"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chrono",
  "crossterm",
  "reqwest 0.12.28",
  "serde_json",
+ "tauri-winres",
  "unicode-width",
  "windows-sys 0.59.0",
 ]

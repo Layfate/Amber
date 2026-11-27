@@ -8,6 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 export type Platform = 'win32' | 'darwin' | 'linux';
 export type ThemeSetting = 'system' | 'light' | 'dark';
 export type NoteSort = 'recent' | 'name' | 'custom';
+export type NoteFont = 'geist' | 'inter' | 'jetbrains-mono' | 'ibm-plex-mono';
 
 export interface Settings {
   notesDir: string;
@@ -24,6 +25,7 @@ export interface Settings {
   pinnedNotes: string[];
   noteOrder: string[];
   noteSort: NoteSort;
+  noteFont: NoteFont;
   // read-only, added by the back end
   platform: Platform;
   home: string;

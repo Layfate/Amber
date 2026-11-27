@@ -16,3 +16,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Console", "Win32_Foundation"] }
+
+# Embeds the Amber icon and version info in amber-agent.exe (Windows only; see build.rs).
+[build-dependencies]
+tauri-winres = "0.3"
