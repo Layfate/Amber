@@ -275,9 +275,10 @@ body.resizing .term-stack { pointer-events: none; }
 
 /* --------------------------------------------------------------- terminals */
 .term-stack { flex: 1; position: relative; min-height: 0; }
-.term-host { position: absolute; inset: 0; padding: var(--s-3) var(--s-1) var(--s-2) var(--s-4); display: none; }
+.term-host { position: absolute; inset: 0; display: none; }
 .term-host.active { display: block; }
-.xterm { height: 100%; }
+/* Padding sits on .xterm (not the host): the fit addon subtracts it there, so the grid never overflows the pane. */
+.xterm { height: 100%; padding: var(--s-3) var(--s-1) var(--s-2) var(--s-4); }
 .xterm-viewport { background: transparent !important; }
 .xterm .xterm-viewport::-webkit-scrollbar { width: 10px; }
 .xterm .xterm-viewport::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 10px; border: 3px solid var(--term-bg); }

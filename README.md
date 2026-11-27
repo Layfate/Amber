@@ -4,6 +4,13 @@
 
 A simple, modern notepad with AI agent terminals built in.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/claude-light.png">
+  <img src="assets/screenshots/claude-dark.png" alt="Amber with a travel note on the left and Claude Code on the right, planning the trip and editing the note live">
+</picture>
+
+<p align="center"><sub>Claude Code reads the note, plans the trip and writes a "Day by day" section into it. The note updates live.</sub></p>
+
 - **Left:** the notepad. Notes autosave as Markdown files in `Documents\Amber`.
 - **Right:** real terminals running AI agents with access to your computer:
 
@@ -18,6 +25,14 @@ A simple, modern notepad with AI agent terminals built in.
 | Command Prompt | `cmd.exe` (Windows only) | – |
 
 The built-in agent (`src/agent/agent.js`) can run shell commands and read, write, edit and list files.
+
+## Screenshots
+
+| Pick an agent | Settings |
+|---|---|
+| <img src="assets/screenshots/launcher.png" alt="The Start an agent screen with Claude Code, Codex, Grok, Ollama, OpenRouter and shell tiles"> | <img src="assets/screenshots/settings.png" alt="The settings dialog in the light theme"> |
+
+Screenshots come from the real app at 2x (`npm run screenshots`, uses throwaway demo notes).
 
 ## Download
 

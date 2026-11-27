@@ -16,7 +16,8 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --publish never",
-    "smoke": "electron . --smoke-test"
+    "smoke": "electron . --smoke-test",
+    "screenshots": "electron tools/screenshots.js"
   },
   "license": "MIT",
   "dependencies": {
@@ -47,6 +48,7 @@
     "files": [
       "src/**/*",
       "assets/**/*",
+      "!assets/screenshots/**",
       "package.json",
       "node_modules/**/*",
       "!**/*.pdb",
