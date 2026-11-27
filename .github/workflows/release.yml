@@ -3,7 +3,7 @@ name: Release
 # Builds Amber (Tauri 2 + Rust) for Windows, Linux and macOS, checks that each build
 # starts and can run a command in a terminal tab, and publishes the files on a GitHub release.
 # Start it by pushing a tag that matches "version" in package.json and Cargo.toml:
-#   git tag v1.0.1 && git push origin v1.0.1
+#   git tag v1.0.0 && git push origin v1.0.0
 # Pushes to main and the Actions tab ("Run workflow") build and test without releasing.
 
 on:
@@ -140,6 +140,6 @@ jobs:
           - **macOS:** after dragging Amber to Applications, run `xattr -cr /Applications/Amber.app` once in Terminal, then open it.
           - **Linux:** `sudo apt install ./Amber-*.deb`, or `chmod +x Amber-*.AppImage` and run it.
 
-          Upgrading from 1.0.0: your notes and settings carry over. The OpenRouter API key has to be entered again once (it now lives in your system's credential store).
+          Upgrading from the earlier Electron build: your notes and settings carry over. The OpenRouter API key has to be entered again once (it now lives in your system's credential store).
           EOF
           )"

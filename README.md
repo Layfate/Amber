@@ -3,7 +3,7 @@
 # Amber
 
 A simple, modern notepad with AI agent terminals built in.
-Built with **Rust and Tauri 2** (since 1.0.1; 1.0.0 was Electron): a small native app that starts fast and uses little memory.
+Built with **Rust and Tauri 2**: a small native app that starts fast and uses little memory.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/claude-light.png">
@@ -79,7 +79,7 @@ Each OS builds its own installers: on Windows an NSIS installer (the release als
 `.github/workflows/release.yml` builds all of them on GitHub Actions, smoke-tests every build, and publishes a release when you push a tag that matches `version` in `package.json` and `Cargo.toml`:
 
 ```
-git tag v1.0.1 && git push origin v1.0.1
+git tag v1.0.0 && git push origin v1.0.0
 ```
 
 ### Project layout
@@ -118,8 +118,8 @@ On macOS, ⌘ works wherever Ctrl is listed.
 
 Drag the middle bar to resize; double-click it to reset. **@ note file** pastes the current note's path into the terminal, so you can ask an agent to edit that note. The editor updates live when an agent changes it.
 
-## Upgrading from 1.0.0
+## Upgrading from the Electron build
 
-Notes stay where they are, and settings are picked up from the 1.0.0 install on first start.
-The OpenRouter API key has to be entered once more: 1.0.1 keeps it in the system credential store
+Amber was first built with Electron. Notes stay where they are, and settings are picked up from that install on first start.
+The OpenRouter API key has to be entered once more: Amber now keeps it in the system credential store
 (Windows Credential Manager, macOS Keychain, or Secret Service on Linux) instead of Electron's encrypted file.

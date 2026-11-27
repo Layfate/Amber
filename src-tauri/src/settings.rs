@@ -72,7 +72,7 @@ impl Store {
         let dir = custom.clone().unwrap_or_else(|| app.path().app_config_dir().expect("no config dir"));
         let file = dir.join("settings.json");
 
-        // First run of 1.0.1: pick up the settings Amber 1.0.0 (Electron) saved.
+        // First run: pick up the settings the earlier Electron build of Amber saved.
         let raw = read_json(&file).or_else(|| {
             if custom.is_some() {
                 return None;
