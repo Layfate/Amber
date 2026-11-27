@@ -3,7 +3,7 @@
 # Amber
 
 A simple, modern notepad with AI agent terminals built in.
-Built with **Rust and Tauri 2**: about a 3 MB download, with the AI agent written in Rust too.
+Built with **Rust and Tauri 2**: a 3 MB download that opens about as fast as Windows Notepad.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/claude-light.png">
@@ -37,23 +37,23 @@ Screenshots come from the real app at 2x.
 
 ## Benchmarks
 
-<p align="center"><img src="assets/benchmarks.gif" width="900" alt="Bar charts comparing the Electron build and the Rust + Tauri build of Amber on Windows: download 104 MB vs 3.2 MB, size on disk 313 MB vs 9.5 MB, start-up 311 ms vs 401 ms, private memory 175 MB vs 211 MB"></p>
+<p align="center"><img src="assets/benchmarks.gif" width="900" alt="Bar charts comparing Amber with Windows Notepad on Windows 11: start-up 420 ms vs 407 ms, memory in Task Manager 89 MB vs 107 MB, size on disk 9.5 MB vs 17.6 MB, committed memory 229 MB vs 172 MB"></p>
 
-Amber's earlier Electron build against this Rust + Tauri build, on Windows 11 (median of 5 runs, lower is better):
+Amber 1.0.0 next to the Notepad that comes with Windows 11 (Notepad 11.2609), median of 5 runs, lower is better:
 
-| | Electron build | Rust + Tauri build |
+| | Windows Notepad | Amber |
 |---|---|---|
-| Windows installer | 104 MB | **3.2 MB** |
-| Size on disk | 313 MB | **9.5 MB** |
-| Launch until the notes list is ready | **311 ms** | 401 ms |
-| Memory, private, idle | **175 MB** | 211 MB |
-| Memory, private, with a PowerShell tab | 283 MB | **279 MB** |
+| Launch until the window is ready | 407 ms | 420 ms |
+| Memory, as Task Manager shows it (private working set) | 107 MB | **89 MB** |
+| Size on disk | 17.6 MB | **9.5 MB** |
+| Committed memory (private) | **172 MB** | 229 MB |
+| Download | built into Windows | 3.2 MB installer |
 
-The big win is size: about 30x smaller to download and keep. Start-up and memory are close, because on Windows
-both builds run Chromium (Tauri uses the WebView2 runtime that ships with Windows instead of bundling its own).
-Memory is the private memory of the whole process tree (app, web view and helper processes).
-Both builds used the same two demo notes and throwaway settings; start-up was timed from launching the
-executable until the page showed the notes list, polled over the DevTools protocol.
+Amber opens about as fast as Notepad and shows less memory in Task Manager, while also running AI agent terminals.
+It commits more memory, because its window is a web view (WebView2, which is built into Windows and not counted in the size above).
+How it was measured: each app was started fresh, timed until its main window was visible (Amber only shows its window
+once the notes list has loaded), and measured after 5 seconds idle, counting every process the app started.
+Amber used two short demo notes; Notepad opened with an empty document.
 
 ## Download
 
