@@ -51,6 +51,14 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
 
+      # electron-builder's bundled fpm (used for the .deb) is x86-only; ARM runners use the system one.
+      - name: fpm for ARM Linux
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        run: |
+          sudo apt-get install -y --no-install-recommends ruby ruby-dev build-essential
+          sudo gem install --no-document fpm
+          echo "USE_SYSTEM_FPM=true" >> "$GITHUB_ENV"
+
       - name: Build
         run: npx electron-builder ${{ matrix.platform }} --publish never
 
