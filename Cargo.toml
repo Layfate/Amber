@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "agent"]
+
+[workspace.package]
+version = "1.0.1"
+edition = "2021"
+authors = ["Zense"]
+license = "MIT"
+repository = "https://github.com/Layfate/Amber"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

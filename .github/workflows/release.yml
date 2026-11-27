@@ -1,9 +1,9 @@
 name: Release
 
-# Builds Amber for Windows, Linux and macOS, checks that each build starts and can
-# run a terminal, and publishes the files on a GitHub release.
-# Start it by pushing a tag that matches "version" in package.json:
-#   git tag v1.0.0 && git push origin v1.0.0
+# Builds Amber (Tauri 2 + Rust) for Windows, Linux and macOS, checks that each build
+# starts and can run a command in a terminal tab, and publishes the files on a GitHub release.
+# Start it by pushing a tag that matches "version" in package.json and Cargo.toml:
+#   git tag v1.0.1 && git push origin v1.0.1
 # Pushes to main and the Actions tab ("Run workflow") build and test without releasing.
 
 on:
@@ -23,68 +23,90 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows x64,   os: windows-latest,   platform: --win,   app: "dist/win-unpacked/Amber.exe" }
-          - { name: Linux x64,     os: ubuntu-latest,    platform: --linux, app: "dist/linux-unpacked/amber" }
-          - { name: Linux arm64,   os: ubuntu-24.04-arm, platform: --linux, app: "dist/linux-arm64-unpacked/amber" }
-          - { name: macOS arm64,   os: macos-latest,     platform: --mac,   app: "dist/mac-arm64/Amber.app/Contents/MacOS/Amber" }
-          - { name: macOS x64,     os: macos-15-intel,   platform: --mac,   app: "dist/mac/Amber.app/Contents/MacOS/Amber" }
+          - { name: Windows x64, os: windows-latest,     bundles: nsis,          os_name: Windows, arch: x64 }
+          - { name: Linux x64,   os: ubuntu-22.04,       bundles: "appimage,deb", os_name: Linux,   arch: x86_64, deb_arch: amd64 }
+          - { name: Linux arm64, os: ubuntu-22.04-arm,   bundles: "appimage,deb", os_name: Linux,   arch: arm64,  deb_arch: arm64 }
+          - { name: macOS arm64, os: macos-latest,       bundles: "app,dmg",      os_name: macOS,   arch: arm64 }
+          - { name: macOS x64,   os: macos-15-intel,     bundles: "app,dmg",      os_name: macOS,   arch: x64 }
     runs-on: ${{ matrix.os }}
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"   # no Apple / Windows signing certificate
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
 
-      - name: Check the tag matches package.json
+      - name: Check the tag matches the version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           v="v$(node -p "require('./package.json').version")"
+          c="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
           [ "$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match package.json version ($v)"; exit 1; }
+          [ "$c" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version ($c)"; exit 1; }
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libdbus-1-dev \
+            build-essential pkg-config file patchelf xvfb dbus
 
       - run: npm ci
 
-      - name: Linux build tools
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
-
-      # electron-builder's bundled fpm (used for the .deb) is x86-only; ARM runners use the system one.
-      - name: fpm for ARM Linux
-        if: runner.os == 'Linux' && runner.arch == 'ARM64'
-        run: |
-          sudo apt-get install -y --no-install-recommends ruby ruby-dev build-essential
-          sudo gem install --no-document fpm
-          echo "USE_SYSTEM_FPM=true" >> "$GITHUB_ENV"
-
       - name: Build
-        run: npx electron-builder ${{ matrix.platform }} --publish never
+        run: npx tauri build --bundles ${{ matrix.bundles }}
 
-      - name: Smoke test (window opens, terminal runs a command)
+      - name: Lint (TypeScript + clippy; needs the built page and sidecar)
+        if: matrix.name == 'Linux x64'
+        run: npm run check
+
+      - name: Smoke test (window opens, a terminal tab runs a command)
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a "${{ matrix.app }}" --no-sandbox --smoke-test
+            LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a target/release/amber --smoke-test
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            target/release/amber.exe --smoke-test
           else
-            "${{ matrix.app }}" --smoke-test
+            target/release/amber --smoke-test
           fi
 
-      - name: List release files
+      - name: Collect release files
         shell: bash
-        run: ls -la dist
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          b=target/release/bundle
+          mkdir -p out
+          case "$RUNNER_OS" in
+            Windows)
+              cp $b/nsis/*-setup.exe "out/Amber-$v-Windows-${{ matrix.arch }}-Setup.exe"
+              mkdir -p portable/Amber
+              cp target/release/amber.exe portable/Amber/Amber.exe
+              cp target/release/amber-agent.exe portable/Amber/
+              (cd portable && 7z a -tzip "../out/Amber-$v-Windows-${{ matrix.arch }}-Portable.zip" Amber >/dev/null)
+              ;;
+            Linux)
+              cp $b/appimage/*.AppImage "out/Amber-$v-Linux-${{ matrix.arch }}.AppImage"
+              cp $b/deb/*.deb "out/Amber-$v-Linux-${{ matrix.deb_arch }}.deb"
+              ;;
+            macOS)
+              cp $b/dmg/*.dmg "out/Amber-$v-macOS-${{ matrix.arch }}.dmg"
+              ditto -c -k --keepParent $b/macos/Amber.app "out/Amber-$v-macOS-${{ matrix.arch }}.zip"
+              ;;
+          esac
+          ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           if-no-files-found: error
-          path: |
-            dist/*.exe
-            dist/*.zip
-            dist/*.dmg
-            dist/*.AppImage
-            dist/*.deb
+          path: out/*
 
   release:
     name: Publish release
@@ -101,6 +123,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "Amber $GITHUB_REF_NAME" --notes "$(cat <<'EOF'
+          Amber is now built with **Rust and Tauri 2** instead of Electron: a much smaller download, faster start-up and lower memory use. The built-in agent (Ollama / OpenRouter) is a native Rust program, so it no longer needs Node.js.
+
           ## Downloads
 
           | System | File |
@@ -112,8 +136,10 @@ jobs:
           | Linux ARM64 | `Amber-*-Linux-arm64.AppImage` or `Amber-*-Linux-arm64.deb` |
 
           The builds are not code-signed:
-          - **Windows:** SmartScreen may warn: click *More info* → *Run anyway*.
+          - **Windows:** SmartScreen may warn: click *More info* → *Run anyway*. Amber uses the WebView2 runtime that ships with Windows 10/11.
           - **macOS:** after dragging Amber to Applications, run `xattr -cr /Applications/Amber.app` once in Terminal, then open it.
-          - **Linux AppImage:** `chmod +x Amber-*.AppImage` and run it. On Ubuntu 24.04+ start it with `--no-sandbox` if it doesn't open (the `.deb` doesn't need this).
+          - **Linux:** `sudo apt install ./Amber-*.deb`, or `chmod +x Amber-*.AppImage` and run it.
+
+          Upgrading from 1.0.0: your notes and settings carry over. The OpenRouter API key has to be entered again once (it now lives in your system's credential store).
           EOF
           )"

@@ -128,22 +128,39 @@ code, kbd { font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spac
 /* ---------------------------------------------------------------- titlebar */
 .titlebar {
   height: var(--h-titlebar); display: flex; align-items: center; gap: var(--s-3);
-  padding: 0 148px 0 var(--s-4); -webkit-app-region: drag; user-select: none;
+  padding: 0 0 0 var(--s-4); user-select: none; -webkit-user-select: none;
   border-bottom: 1px solid var(--line); background: var(--bg);
 }
+/* macOS draws its traffic lights over the left of the title bar. */
 body.mac .titlebar { padding: 0 var(--s-4) 0 84px; }
+.brand, .title-center { cursor: default; }
 .brand { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--fw-semibold); letter-spacing: var(--track-tight); }
 .logo { width: 18px; height: 18px; }
 .title-center {
   flex: 1; text-align: center; color: var(--text-3); font-size: var(--fs-xs);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.title-actions { display: flex; gap: var(--s-1); -webkit-app-region: no-drag; }
+.title-actions { display: flex; gap: var(--s-1); padding-right: var(--s-2); }
+
+/* Window buttons (Windows and Linux): flush with the top-right corner like native ones. */
+.win-controls { display: flex; align-self: stretch; }
+body.mac .win-controls { display: none; }
+.win-btn {
+  width: 46px; height: 100%; display: grid; place-items: center; border: 0; padding: 0;
+  background: transparent; color: var(--text-2); cursor: default; transition: background var(--ease), color var(--ease);
+}
+.win-btn svg { width: 10px; height: 10px; stroke-width: 1; stroke-linecap: square; shape-rendering: crispEdges; }
+.win-btn:hover { background: var(--panel-2); color: var(--text); }
+.win-btn.close:hover { background: #c42b1c; color: #fff; }
+.win-btn .restore, body.maximized .win-btn .max { display: none; }
+body.maximized .win-btn .restore { display: block; }
+body.linux .win-btn { width: 40px; }
+body.linux .win-btn.close:hover { background: var(--danger); }
 
 .icon-btn {
   width: var(--h-compact); height: var(--h-compact); flex: none; display: inline-grid; place-items: center;
   border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-2); cursor: pointer;
-  transition: background var(--ease), color var(--ease); -webkit-app-region: no-drag;
+  transition: background var(--ease), color var(--ease);
 }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); }
 .icon-btn.active { color: var(--accent-text); }
@@ -314,6 +331,10 @@ svg.brand-logo { flex: none; fill: currentColor; stroke: none; }
 .modal-head h3 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); letter-spacing: var(--track-tight); }
 .modal-body { overflow-y: auto; padding: 0 var(--s-6) var(--s-3); }
 .modal-foot { display: flex; justify-content: flex-end; gap: var(--s-2); padding: var(--s-4) var(--s-6); border-top: 1px solid var(--line); }
+.modal.confirm { width: min(400px, calc(100vw - var(--s-8))); }
+.modal.confirm .modal-body { padding: var(--s-6) var(--s-6) var(--s-4); }
+.modal.confirm p { margin: 0; line-height: var(--lh-base); }
+.modal.confirm .modal-foot { border-top: 0; padding-top: 0; }
 .group { padding: var(--s-4) 0; border-bottom: 1px solid var(--line); }
 .group:last-child { border-bottom: 0; }
 .group-title { margin-bottom: var(--s-3); color: var(--text-3); font-size: var(--fs-2xs); font-weight: var(--fw-medium); text-transform: uppercase; letter-spacing: var(--track-caps); }
@@ -347,6 +368,8 @@ svg.brand-logo { flex: none; fill: currentColor; stroke: none; }
 .btn:hover { border-color: var(--text-3); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { background: var(--accent-2); border-color: var(--accent-2); }
+.btn.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.primary.danger:hover { filter: brightness(1.08); }
 
 .segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); }
 .segmented button {

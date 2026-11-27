@@ -1,3 +1,6 @@
 node_modules/
 dist/
 out/
+target/
+src-tauri/gen/
+src-tauri/binaries/

@@ -1,11 +1,22 @@
-/* global Terminal, FitAddon, WebLinksAddon, WebglAddon */
-const $ = (s) => document.querySelector(s);
-/* global api — exposed by preload.js */
-let settings = {};
+import '@fontsource-variable/geist';
+import '@fontsource-variable/jetbrains-mono';
+import '@xterm/xterm/css/xterm.css';
+import './styles.css';
+
+import { Terminal, type ITheme } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { api, type NoteInfo, type Settings, type ThemeSetting } from './api';
+import { logoSvg } from './logos';
+import { NoteEditor } from './note-editor';
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
+let settings = {} as Settings;
 
 const toast = (() => {
-  let t;
-  return (msg) => {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return (msg: string) => {
     const el = $('#toast');
     el.textContent = msg;
     el.classList.add('show');
@@ -14,9 +25,10 @@ const toast = (() => {
   };
 })();
 
-const escapeHtml = (s) => s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
 
-function timeAgo(ms) {
+function timeAgo(ms: number): string {
   const s = (Date.now() - ms) / 1000;
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
@@ -25,11 +37,15 @@ function timeAgo(ms) {
   return new Date(ms).toLocaleDateString();
 }
 
+const isMac = () => settings.platform === 'darwin';
+const isWin = () => settings.platform === 'win32';
+const trashName = () => (isWin() ? 'Recycle Bin' : 'Trash');
+
 /* ========================================================================
    AGENTS
    ======================================================================== */
-// Logos come from logos.js (official brand marks).
-const AGENTS = [
+interface Agent { kind: string; name: string; windowsOnly?: boolean }
+const AGENTS: Agent[] = [
   { kind: 'claude', name: 'Claude Code' },
   { kind: 'codex', name: 'Codex' },
   { kind: 'grok', name: 'Grok' },
@@ -38,9 +54,9 @@ const AGENTS = [
   { kind: 'shell', name: 'Terminal' },
   { kind: 'cmd', name: 'Command Prompt', windowsOnly: true },
 ];
-const agentOf = (kind) => AGENTS.find((a) => a.kind === kind) || AGENTS.find((a) => a.kind === 'shell');
+const agentOf = (kind: string): Agent => AGENTS.find((a) => a.kind === kind) || AGENTS.find((a) => a.kind === 'shell')!;
 
-function renderAgentPickers() {
+function renderAgentPickers(): void {
   $('#agentGrid').innerHTML = AGENTS.map((a) => `
     <button class="agent-card" data-kind="${a.kind}">
       ${logoSvg(a.kind, 40)}
@@ -51,13 +67,13 @@ function renderAgentPickers() {
       ${logoSvg(a.kind, 18)}
       <span>${escapeHtml(a.name)}</span>
     </button>`).join('');
-  for (const el of document.querySelectorAll('[data-kind]')) {
-    el.addEventListener('click', () => { closeMenu(); openTab(el.dataset.kind); });
+  for (const el of document.querySelectorAll<HTMLElement>('[data-kind]')) {
+    el.addEventListener('click', () => { closeMenu(); void openTab(el.dataset.kind!); });
   }
   updateAccessNote();
 }
 
-function updateAccessNote() {
+function updateAccessNote(): void {
   $('#accessNote').innerHTML = settings.fullAccess
     ? `<b>● Full access</b> · agents act without asking`
     : `<b class="safe">● Safe mode</b> · agents ask before acting`;
@@ -66,25 +82,23 @@ function updateAccessNote() {
 /* ========================================================================
    NOTES
    ======================================================================== */
-const titleInput = $('#noteTitle');
-const notes = { list: [], current: null, dirty: false, timer: null, lastSaved: '' };
+const titleInput = $<HTMLInputElement>('#noteTitle');
+const notes: {
+  list: NoteInfo[]; current: string | null; dirty: boolean;
+  timer?: ReturnType<typeof setTimeout>; lastSaved: string; renaming?: boolean;
+} = { list: [], current: null, dirty: false, lastSaved: '' };
 
-// Relative image paths in a note (assets/x.png) resolve against the notes folder.
-function noteImageUrl(src) {
-  if (/^(https?:|data:|file:)/i.test(src)) return src;
-  const abs = `${settings.notesDir}/${src}`.replace(/\\/g, '/');
-  return 'file:///' + encodeURI(abs).replace(/#/g, '%23').replace(/\?/g, '%3F');
-}
-const isLocalAsset = (src) => !/^(https?:|data:)/i.test(src);
+// Relative image paths in a note (assets/x.png) are served from the notes folder.
+const isLocalAsset = (src: string) => !/^(https?:|data:)/i.test(src);
+const noteImageUrl = (src: string) => (isLocalAsset(src) ? api.notes.assetUrl(src) : src);
 
-async function copyNoteImage(src) {
-  if (!isLocalAsset(src)) { api.clipboard.write(src); toast('Image link copied'); return; }
+async function copyNoteImage(src: string): Promise<void> {
+  if (!isLocalAsset(src)) { await api.clipboard.write(src); toast('Image link copied'); return; }
   try { await api.clipboard.writeImage(src); toast('Image copied'); } catch { toast('Could not copy that image'); }
 }
 
 const editor = new NoteEditor($('#editor'), {
   resolveSrc: noteImageUrl,
-  filePath: (file) => api.filePath(file),
   saveImage: async (file) => {
     if (!notes.current) throw new Error('no note open');
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -93,7 +107,13 @@ const editor = new NoteEditor($('#editor'), {
     toast('Image added');
     return rel;
   },
-  onCopyImage: copyNoteImage,
+  importImage: async (path) => {
+    if (!notes.current) throw new Error('no note open');
+    const rel = await api.notes.importImage(notes.current, path);
+    toast('Image added');
+    return rel;
+  },
+  onCopyImage: (src) => void copyNoteImage(src),
   onImageContextMenu: (src, x, y, block) => {
     const local = isLocalAsset(src);
     showContextMenu(x, y, [
@@ -108,9 +128,9 @@ const editor = new NoteEditor($('#editor'), {
   },
 });
 
-function setSaveState(text) { $('#saveState').textContent = text; }
+function setSaveState(text: string): void { $('#saveState').textContent = text; }
 
-function updateStats() {
+function updateStats(): void {
   const v = editor.value;
   const textOnly = v.replace(/^!\[[^\]]*\]\([^)]*\)\s*$/gm, '');
   const images = (v.match(/^!\[[^\]]*\]\([^)]*\)\s*$/gm) || []).length;
@@ -120,9 +140,9 @@ function updateStats() {
     `${images ? ` · ${images} image${images > 1 ? 's' : ''}` : ''}${sel > 0 ? ` · ${sel} selected` : ''}`;
 }
 
-function renderNoteList() {
+function renderNoteList(): void {
   if (notes.renaming) return;   // don't wipe an inline rename that's in progress
-  const q = $('#search').value.trim().toLowerCase();
+  const q = $<HTMLInputElement>('#search').value.trim().toLowerCase();
   const items = notes.list.filter((n) => !q || n.name.toLowerCase().includes(q) || n.preview.toLowerCase().includes(q));
   $('#noteList').innerHTML = items.length
     ? items.map((n) => `
@@ -136,23 +156,24 @@ function renderNoteList() {
 // One set of listeners on the list itself, so re-renders never drop a click.
 (() => {
   const list = $('#noteList');
-  const itemOf = (e) => e.target.closest('.note-item');
+  const itemOf = (e: Event) => (e.target as Element).closest<HTMLElement>('.note-item');
+  const isRename = (e: Event) => !!(e.target as Element).closest('.n-rename');
   list.addEventListener('click', (e) => {
     const el = itemOf(e);
-    if (el && !e.target.closest('.n-rename') && el.dataset.name !== notes.current) openNote(el.dataset.name);
+    if (el && !isRename(e) && el.dataset.name !== notes.current) void openNote(el.dataset.name!);
   });
   list.addEventListener('dblclick', (e) => {
     const el = itemOf(e);
-    if (el && !e.target.closest('.n-rename')) { e.preventDefault(); startInlineRename(el.dataset.name); }
+    if (el && !isRename(e)) { e.preventDefault(); startInlineRename(el.dataset.name!); }
   });
   list.addEventListener('contextmenu', (e) => {
     const el = itemOf(e);
     if (!el) return;
     e.preventDefault();
-    const name = el.dataset.name;
+    const name = el.dataset.name!;
     showContextMenu(e.clientX, e.clientY, [
       { label: 'Rename', icon: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4', action: () => startInlineRename(name) },
-      { label: 'Copy file path', icon: 'M9 9h10v12H9zM5 15V3h10', action: async () => { api.clipboard.write(await api.notes.path(name)); toast('Path copied'); } },
+      { label: 'Copy file path', icon: 'M9 9h10v12H9zM5 15V3h10', action: async () => { await api.clipboard.write(await api.notes.path(name)); toast('Path copied'); } },
       { sep: true },
       { label: 'Delete', icon: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', danger: true, action: () => deleteNote(name) },
     ]);
@@ -160,10 +181,10 @@ function renderNoteList() {
 })();
 
 // Turn a card's title into a text field. Enter or clicking away saves, Escape cancels.
-function startInlineRename(name) {
-  const el = [...document.querySelectorAll('.note-item')].find((n) => n.dataset.name === name);
-  if (!el) return;
-  const titleEl = el.querySelector('.n-title');
+function startInlineRename(name: string): void {
+  const el = [...document.querySelectorAll<HTMLElement>('.note-item')].find((n) => n.dataset.name === name);
+  const titleEl = el?.querySelector('.n-title');
+  if (!titleEl) return;
   const input = document.createElement('input');
   input.className = 'n-rename';
   input.value = name;
@@ -173,7 +194,7 @@ function startInlineRename(name) {
   input.focus();
   input.select();
   let done = false;
-  const finish = async (commit) => {
+  const finish = async (commit: boolean) => {
     if (done) return;
     done = true;
     notes.renaming = false;
@@ -183,13 +204,13 @@ function startInlineRename(name) {
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    if (e.key === 'Enter') { e.preventDefault(); void finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); void finish(false); }
   });
-  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('blur', () => void finish(true));
 }
 
-async function renameNote(oldName, wanted) {
+async function renameNote(oldName: string, wanted: string): Promise<string> {
   if (oldName === notes.current) await flushSave();
   const name = await api.notes.rename(oldName, wanted);
   if (oldName === notes.current) {
@@ -201,7 +222,7 @@ async function renameNote(oldName, wanted) {
   return name;
 }
 
-async function deleteNote(name) {
+async function deleteNote(name: string): Promise<void> {
   const wasCurrent = name === notes.current;
   if (wasCurrent) { clearTimeout(notes.timer); notes.dirty = false; }
   await api.notes.remove(name);
@@ -211,11 +232,13 @@ async function deleteNote(name) {
     if (notes.list.length) await openNote(notes.list[0].name);
     else await newNote();
   }
-  toast(`Moved "${name}" to the Recycle Bin`);
+  toast(`Moved "${name}" to the ${trashName()}`);
 }
 
 /* ---------------------------------------------------------- context menu */
-function showContextMenu(x, y, items) {
+type MenuItem = { sep: true } | { sep?: false; label: string; icon: string; danger?: boolean; action: () => unknown };
+
+function showContextMenu(x: number, y: number, items: MenuItem[]): void {
   const menu = $('#ctxMenu');
   menu.innerHTML = items.map((it, i) => it.sep
     ? '<div class="ctx-sep"></div>'
@@ -225,24 +248,51 @@ function showContextMenu(x, y, items) {
   menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
   menu.onclick = (e) => {
-    const b = e.target.closest('.ctx-item');
+    const b = (e.target as Element).closest<HTMLElement>('.ctx-item');
     if (!b) return;
     hideContextMenu();
-    items[Number(b.dataset.i)].action();
+    const it = items[Number(b.dataset.i)];
+    if (!it.sep) void it.action();
   };
 }
-function hideContextMenu() { $('#ctxMenu').hidden = true; }
-document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctxMenu')) hideContextMenu(); });
+function hideContextMenu(): void { $('#ctxMenu').hidden = true; }
+document.addEventListener('mousedown', (e) => { if (!(e.target as Element).closest('#ctxMenu')) hideContextMenu(); });
 window.addEventListener('blur', hideContextMenu);
 window.addEventListener('resize', hideContextMenu);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideContextMenu(); });
 
-async function refreshList() {
+/* --------------------------------------------------------- confirm dialog */
+// An in-app dialog: native confirm() isn't available in every system webview.
+function confirmDialog(message: string, okLabel: string): Promise<boolean> {
+  const modal = $('#confirmModal');
+  $('#confirmText').textContent = message;
+  const ok = $<HTMLButtonElement>('#confirmOk');
+  const cancel = $<HTMLButtonElement>('#confirmCancel');
+  ok.textContent = okLabel;
+  modal.hidden = false;
+  ok.focus();
+  return new Promise((resolve) => {
+    const done = (v: boolean) => {
+      modal.hidden = true;
+      ok.onclick = cancel.onclick = modal.onmousedown = modal.onkeydown = null;
+      resolve(v);
+    };
+    ok.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    modal.onmousedown = (e) => { if (e.target === modal) done(false); };
+    modal.onkeydown = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      if (e.key === 'Enter') { e.preventDefault(); done(document.activeElement !== cancel); }
+    };
+  });
+}
+
+async function refreshList(): Promise<void> {
   notes.list = await api.notes.list();
   renderNoteList();
 }
 
-async function flushSave() {
+async function flushSave(): Promise<void> {
   if (!notes.current || !notes.dirty) return;
   clearTimeout(notes.timer);
   const content = editor.value;
@@ -252,7 +302,7 @@ async function flushSave() {
   setSaveState('Saved');
 }
 
-async function openNote(name) {
+async function openNote(name: string): Promise<void> {
   await flushSave();
   notes.current = name;
   const content = await api.notes.read(name);
@@ -267,7 +317,7 @@ async function openNote(name) {
   $('#titleCenter').textContent = name;
 }
 
-async function newNote() {
+async function newNote(): Promise<void> {
   await flushSave();
   const name = await api.notes.create('Untitled');
   await refreshList();
@@ -281,7 +331,7 @@ editor.addEventListener('input', () => {
   setSaveState('Editing…');
   updateStats();
   clearTimeout(notes.timer);
-  notes.timer = setTimeout(flushSave, 500);
+  notes.timer = setTimeout(() => void flushSave(), 500);
 });
 editor.addEventListener('select', updateStats);
 editor.addEventListener('keyup', updateStats);
@@ -294,7 +344,7 @@ editor.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendToAI(); }
 });
 
-async function commitTitle() {
+async function commitTitle(): Promise<void> {
   if (!notes.current) return;
   const wanted = titleInput.value.trim() || 'Untitled';
   if (wanted === notes.current) return;
@@ -304,23 +354,24 @@ titleInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); editor.focus(); }
   if (e.key === 'Escape') { titleInput.value = notes.current || ''; editor.focus(); }
 });
-titleInput.addEventListener('blur', commitTitle);
+titleInput.addEventListener('blur', () => void commitTitle());
 
-$('#newNote').addEventListener('click', newNote);
+$('#newNote').addEventListener('click', () => void newNote());
 $('#search').addEventListener('input', renderNoteList);
-$('#openFolder').addEventListener('click', () => api.notes.openFolder());
+$('#openFolder').addEventListener('click', () => void api.notes.openFolder());
 $('#deleteNote').addEventListener('click', async () => {
-  if (!notes.current) return;
-  if (!confirm(`Move "${notes.current}" to the Recycle Bin?`)) return;
-  await deleteNote(notes.current);
+  const name = notes.current;
+  if (!name) return;
+  if (!(await confirmDialog(`Move "${name}" to the ${trashName()}?`, 'Move to ' + trashName()))) return;
+  await deleteNote(name);
 });
 
 // Agents may edit note files directly — keep the editor in sync.
-api.notes.onChanged(async () => {
+void api.notes.onChanged(async () => {
   await refreshList();
   if (!notes.current) return;
   if (!notes.list.some((n) => n.name === notes.current)) {
-    if (notes.list.length) openNote(notes.list[0].name);
+    if (notes.list.length) void openNote(notes.list[0].name);
     return;
   }
   if (notes.dirty) return;
@@ -363,25 +414,30 @@ Shortcuts
 /* ========================================================================
    TERMINALS
    ======================================================================== */
-const tabs = new Map();      // localKey -> tab
-let activeKey = null;
+interface Tab {
+  key: number; kind: string; title: string;
+  term: Terminal; fit: FitAddon; host: HTMLElement;
+  ptyId: number | null; cwd?: string; exited: boolean;
+  /** Input produced while the process is starting (e.g. xterm answering ConPTY's cursor query). */
+  early: string[] | null;
+}
+const tabs = new Map<number, Tab>();
+let activeKey: number | null = null;
 let keySeq = 0;
-const ptyToKey = new Map();
-const earlyData = new Map(); // pty data that arrived before registration
 
 const TERM_FONT = '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
 
 // xterm rounds the cell width down to whole device pixels. JetBrains Mono is 0.6em
 // wide, so at e.g. 13px (7.8px) the cell would lose most of a pixel and glyphs crowd.
 // Add 1px of spacing whenever rounding loses half a pixel or more.
-function cellSpacing(fontSize) {
+function cellSpacing(fontSize: number): number {
   const w = fontSize * 0.6 * (window.devicePixelRatio || 1);
   return w - Math.floor(w) >= 0.5 ? 1 : 0;
 }
 
 // Terminal palettes matched to the app themes. In light mode "white" ANSI colors are
 // mapped to dark grays so CLIs that print bold white stay readable on a light background.
-const XTERM_THEMES = {
+const XTERM_THEMES: Record<'dark' | 'light', ITheme> = {
   dark: {
     background: '#111214', foreground: '#e4e4e7', cursor: '#ffb948', cursorAccent: '#111214',
     selectionBackground: 'rgba(245,165,36,0.30)',
@@ -397,10 +453,9 @@ const XTERM_THEMES = {
 };
 
 /* ----------------------------------------------------------------- theme */
-// settings.theme: 'system' | 'light' | 'dark'. The main process sets nativeTheme from
-// it, so prefers-color-scheme in this page always reflects the effective theme.
+// settings.theme is 'system' | 'light' | 'dark'; 'system' follows the OS.
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
-function currentTheme() {
+function currentTheme(): 'dark' | 'light' {
   const t = settings.theme || 'system';
   return t === 'system' ? (darkQuery.matches ? 'dark' : 'light') : t;
 }
@@ -409,7 +464,7 @@ function termThemeOptions() {
   // Light backgrounds: let xterm lift low-contrast colors (e.g. CLIs built for dark terminals).
   return { theme: XTERM_THEMES[t], minimumContrastRatio: t === 'light' ? 4.5 : 1 };
 }
-function applyTheme(animate) {
+function applyTheme(animate: boolean): void {
   const root = document.documentElement;
   const t = currentTheme();
   if (animate && root.dataset.theme && root.dataset.theme !== t) {
@@ -418,50 +473,45 @@ function applyTheme(animate) {
   }
   root.dataset.theme = t;
   for (const tab of tabs.values()) Object.assign(tab.term.options, termThemeOptions());
-  const btn = document.getElementById('themeToggle');
-  if (btn) {
-    btn.title = t === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
-    btn.querySelector('.sun').style.display = t === 'dark' ? '' : 'none';
-    btn.querySelector('.moon').style.display = t === 'dark' ? 'none' : '';
-  }
-  for (const b of document.querySelectorAll('[data-theme-opt]')) b.classList.toggle('active', b.dataset.themeOpt === (settings.theme || 'system'));
+  const btn = $('#themeToggle');
+  btn.title = t === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  $('#themeToggle .sun').style.display = t === 'dark' ? '' : 'none';
+  $('#themeToggle .moon').style.display = t === 'dark' ? 'none' : '';
+  for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) b.classList.toggle('active', b.dataset.themeOpt === (settings.theme || 'system'));
 }
-async function setTheme(theme) {
+async function setTheme(theme: ThemeSetting): Promise<void> {
   settings.theme = theme;
   applyTheme(true);
   await api.settings.set({ theme });
 }
 darkQuery.addEventListener('change', () => applyTheme(true));
 
-function renderTabs() {
-  $('#tabs').innerHTML = [...tabs.values()].map((t) => {
-    const a = agentOf(t.kind);
-    return `<div class="tab ${t.key === activeKey ? 'active' : ''} ${t.exited ? 'exited' : ''}" data-key="${t.key}" title="${escapeHtml(t.cwd || '')}">
+function renderTabs(): void {
+  $('#tabs').innerHTML = [...tabs.values()].map((t) => `<div class="tab ${t.key === activeKey ? 'active' : ''} ${t.exited ? 'exited' : ''}" data-key="${t.key}" title="${escapeHtml(t.cwd || '')}">
       ${logoSvg(t.kind, 14)}${escapeHtml(t.title)}
       <span class="x" data-close="${t.key}"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
-    </div>`;
-  }).join('');
-  for (const el of document.querySelectorAll('.tab')) {
+    </div>`).join('');
+  for (const el of document.querySelectorAll<HTMLElement>('.tab')) {
     el.addEventListener('mousedown', (e) => {
       if (e.button === 1) { e.preventDefault(); closeTab(Number(el.dataset.key)); }
     });
     el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-close]')) closeTab(Number(el.dataset.key));
+      if ((e.target as Element).closest('[data-close]')) closeTab(Number(el.dataset.key));
       else activateTab(Number(el.dataset.key));
     });
   }
   $('#launcher').hidden = tabs.size > 0;
 }
 
-function fitTab(t) {
+function fitTab(t: Tab | undefined): void {
   if (!t || !t.host.classList.contains('active')) return;
   try {
     t.fit.fit();
     if (t.ptyId) api.term.resize(t.ptyId, t.term.cols, t.term.rows);
-  } catch {}
+  } catch { /* not laid out yet */ }
 }
 
-function activateTab(key) {
+function activateTab(key: number): void {
   activeKey = key;
   for (const t of tabs.values()) t.host.classList.toggle('active', t.key === key);
   renderTabs();
@@ -469,24 +519,45 @@ function activateTab(key) {
   if (t) requestAnimationFrame(() => { fitTab(t); t.term.focus(); });
 }
 
-async function spawnPty(t) {
+function onTermExit(t: Tab, id: number): void {
+  if (t.ptyId !== id) return;   // an older process of a restarted tab
+  t.exited = true;
+  t.ptyId = null;
+  t.term.write('\r\n\x1b[2m[process exited — press Enter to restart]\x1b[0m\r\n');
+  renderTabs();
+}
+
+async function spawnPty(t: Tab): Promise<void> {
   t.exited = false;
-  const { id, cwd } = await api.term.create({ kind: t.kind, cols: t.term.cols, rows: t.term.rows });
-  t.ptyId = id;
-  t.cwd = cwd;
-  ptyToKey.set(id, t.key);
-  const buffered = earlyData.get(id);
-  if (buffered) { t.term.write(buffered.join('')); earlyData.delete(id); }
+  t.early = [];
+  let myId = -1;
+  try {
+    const { id, cwd } = await api.term.create(
+      { kind: t.kind, cols: t.term.cols, rows: t.term.rows, dark: currentTheme() === 'dark' },
+      {
+        onData: (bytes) => { if (tabs.has(t.key)) t.term.write(bytes); },
+        onExit: () => onTermExit(t, myId),
+      },
+    );
+    myId = id;
+    t.ptyId = id;
+    t.cwd = cwd;
+    if (t.early?.length) api.term.write(id, t.early.join(''));
+  } catch (e) {
+    t.term.write(`\r\n\x1b[31m${String(e)}\x1b[0m\r\n`);
+    t.exited = true;
+  }
+  t.early = null;
   renderTabs();
 }
 
 /* ---------------------------------------------------------- copy / paste */
-const quotePath = (p) => (/[\s'"&()]/.test(p) ? `"${p}"` : p);
+const quotePath = (p: string) => (/[\s'"&()]/.test(p) ? `"${p}"` : p);
 
-function copySelection(t) {
+function copySelection(t: Tab): void {
   const sel = t.term.getSelection();
   if (!sel) return;
-  api.clipboard.write(sel);
+  void api.clipboard.write(sel);
   t.term.clearSelection();
   toast('Copied');
 }
@@ -494,23 +565,27 @@ function copySelection(t) {
 // Ctrl+V / Alt+V / right-click: paste text, file paths, or an image.
 // Claude Code and Codex read clipboard images themselves, so they get their
 // own image-paste key; other tabs get the image saved to a file and its path.
-const IS_WIN = navigator.userAgent.includes('Windows');
-const NATIVE_IMAGE_KEY = { claude: IS_WIN ? '\x1bv' : '\x16', codex: '\x16' };
+function nativeImageKey(kind: string): string | undefined {
+  if (kind === 'claude') return isWin() ? '\x1bv' : '\x16';
+  if (kind === 'codex') return '\x16';
+  return undefined;
+}
 
-async function smartPaste(t) {
+async function smartPaste(t: Tab): Promise<void> {
   if (!t.ptyId || t.exited) return;
-  const native = NATIVE_IMAGE_KEY[t.kind];
-  const p = await api.clipboard.payload({ saveImage: !native });
+  const native = nativeImageKey(t.kind);
+  let p;
+  try { p = await api.clipboard.payload({ saveImage: !native }); } catch { toast('Could not read the clipboard'); return; }
   if (p.type === 'text') t.term.paste(p.text);
   else if (p.type === 'files') t.term.paste(p.paths.map(quotePath).join(' ') + ' ');
   else if (p.type === 'image') {
     if (native) api.term.write(t.ptyId, native);
-    else { t.term.paste(quotePath(p.path) + ' '); toast('Pasted image as a file path'); }
+    else if (p.path) { t.term.paste(quotePath(p.path) + ' '); toast('Pasted image as a file path'); }
   }
   t.term.focus();
 }
 
-async function openTab(kind) {
+async function openTab(kind: string): Promise<void> {
   const a = agentOf(kind);
   const key = ++keySeq;
   const host = document.createElement('div');
@@ -529,20 +604,20 @@ async function openTab(kind) {
     allowTransparency: false,   // keeps subpixel-quality glyphs in the WebGL renderer
     scrollback: 10000,
     ...termThemeOptions(),
-    windowsPty: settings.platform === 'win32' ? { backend: 'conpty' } : undefined,
+    windowsPty: isWin() ? { backend: 'conpty' } : undefined,
   });
-  const fit = new FitAddon.FitAddon();
+  const fit = new FitAddon();
   term.loadAddon(fit);
-  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => api.openExternal(uri)));
+  term.loadAddon(new WebLinksAddon((_e, uri) => api.openExternal(uri)));
   term.open(host);
   try {
-    const gl = new WebglAddon.WebglAddon();
+    const gl = new WebglAddon();
     gl.onContextLoss(() => gl.dispose());
     term.loadAddon(gl);
   } catch { /* falls back to the DOM renderer */ }
 
   const sameKind = [...tabs.values()].filter((x) => x.kind === kind).length;
-  const t = { key, kind, term, fit, host, ptyId: null, exited: false, title: sameKind ? `${a.name} ${sameKind + 1}` : a.name };
+  const t: Tab = { key, kind, term, fit, host, ptyId: null, exited: false, early: null, title: sameKind ? `${a.name} ${sameKind + 1}` : a.name };
   tabs.set(key, t);
 
   term.attachCustomKeyEventHandler((e) => {
@@ -553,17 +628,20 @@ async function openTab(kind) {
     if (pasteKey || copyKey) e.preventDefault();  // also on keyup/keypress, so nothing leaks through
     if (e.type !== 'keydown') return !(pasteKey || copyKey);
     if (copyKey) { copySelection(t); return false; }
-    if (pasteKey) { smartPaste(t); return false; }
+    if (pasteKey) { void smartPaste(t); return false; }
     if (ctrl && e.key === 'Tab') return false;
     if (ctrl && (e.key === 't' || e.key === '1' || e.key === '2') && !e.shiftKey && !e.altKey) return false;
-    if (t.exited && e.key === 'Enter') { term.clear(); spawnPty(t); return false; }
+    if (t.exited && e.key === 'Enter') { term.clear(); void spawnPty(t); return false; }
     return true;
   });
-  term.onData((d) => { if (t.ptyId && !t.exited) api.term.write(t.ptyId, d); });
+  term.onData((d) => {
+    if (t.ptyId && !t.exited) api.term.write(t.ptyId, d);
+    else if (t.early) t.early.push(d);
+  });
   // Right-click like Windows Terminal: copy when something is selected, otherwise paste.
   host.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    if (term.hasSelection()) copySelection(t); else smartPaste(t);
+    if (term.hasSelection()) copySelection(t); else void smartPaste(t);
   });
 
   activateTab(key);
@@ -572,10 +650,10 @@ async function openTab(kind) {
   fitTab(t);
 }
 
-function closeTab(key) {
+function closeTab(key: number): void {
   const t = tabs.get(key);
   if (!t) return;
-  if (t.ptyId) { api.term.kill(t.ptyId); ptyToKey.delete(t.ptyId); }
+  if (t.ptyId) api.term.kill(t.ptyId);
   t.term.dispose();
   t.host.remove();
   tabs.delete(key);
@@ -587,41 +665,22 @@ function closeTab(key) {
   renderTabs();
 }
 
-api.term.onData((id, data) => {
-  const key = ptyToKey.get(id);
-  if (key == null) {
-    if (!earlyData.has(id)) earlyData.set(id, []);
-    earlyData.get(id).push(data);
-    return;
-  }
-  tabs.get(key)?.term.write(data);
-});
-api.term.onExit((id) => {
-  const key = ptyToKey.get(id);
-  ptyToKey.delete(id);
-  const t = tabs.get(key);
-  if (!t) return;
-  t.exited = true;
-  t.ptyId = null;
-  t.term.write('\r\n\x1b[2m[process exited — press Enter to restart]\x1b[0m\r\n');
-  renderTabs();
-});
-
-new ResizeObserver(() => fitTab(tabs.get(activeKey))).observe($('#termStack'));
+new ResizeObserver(() => fitTab(activeTab())).observe($('#termStack'));
 
 /* ---------------------------------------------------------- send to AI */
-function activeTab() { return tabs.get(activeKey); }
+function activeTab(): Tab | undefined { return activeKey == null ? undefined : tabs.get(activeKey); }
 
-function sendToTerminal(text, submit) {
+function sendToTerminal(text: string, submit: boolean): boolean {
   const t = activeTab();
-  if (!t || t.exited) { toast('Open an agent on the right first'); openMenu(); return false; }
+  if (!t || t.exited || !t.ptyId) { toast('Open an agent on the right first'); openMenu(); return false; }
+  const id = t.ptyId;
   t.term.paste(text);
-  if (submit && t.kind !== 'shell') setTimeout(() => api.term.write(t.ptyId, '\r'), 150);
+  if (submit && t.kind !== 'shell') setTimeout(() => api.term.write(id, '\r'), 150);
   t.term.focus();
   return true;
 }
 
-function sendToAI() {
+function sendToAI(): void {
   const { selectionStart: s, selectionEnd: e, value } = editor;
   const text = (s !== e ? value.slice(s, e) : value).trim();
   if (!text) { toast('Nothing to send — the note is empty'); return; }
@@ -637,7 +696,7 @@ $('#sendPath').addEventListener('click', async () => {
 
 /* ---------------------------------------------------------- agent menu */
 // The + sits right after the last tab, so open the menu toward whichever side has room.
-function openMenu() {
+function openMenu(): void {
   const menu = $('#agentMenu');
   const btn = $('#newTabBtn').getBoundingClientRect();
   const pane = $('#termPane').getBoundingClientRect();
@@ -646,12 +705,12 @@ function openMenu() {
   menu.style.right = alignRight ? '0' : 'auto';
   menu.classList.add('open');
 }
-function closeMenu() { $('#agentMenu').classList.remove('open'); }
+function closeMenu(): void { $('#agentMenu').classList.remove('open'); }
 $('#newTabBtn').addEventListener('click', (e) => {
   e.stopPropagation();
   if ($('#agentMenu').classList.contains('open')) closeMenu(); else openMenu();
 });
-document.addEventListener('click', (e) => { if (!e.target.closest('.new-tab')) closeMenu(); });
+document.addEventListener('click', (e) => { if (!(e.target as Element).closest('.new-tab')) closeMenu(); });
 
 /* ========================================================================
    LAYOUT: splitter + pane toggles
@@ -659,7 +718,7 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.new-tab')) c
 const workspace = $('#workspace');
 const notesPane = $('#notesPane');
 
-function applySplit(frac) {
+function applySplit(frac: number): number {
   frac = Math.min(0.8, Math.max(0.2, frac));
   notesPane.style.flexBasis = `${frac * 100}%`;
   return frac;
@@ -681,27 +740,28 @@ function applySplit(frac) {
     if (!dragging) return;
     dragging = false;
     splitter.classList.remove('dragging'); document.body.classList.remove('resizing');
-    api.settings.set({ split: settings.split });
+    void api.settings.set({ split: settings.split });
     fitTab(activeTab());
   });
-  splitter.addEventListener('dblclick', () => { settings.split = applySplit(0.5); api.settings.set({ split: 0.5 }); });
+  splitter.addEventListener('dblclick', () => { settings.split = applySplit(0.5); void api.settings.set({ split: 0.5 }); });
 })();
 
 /* ---------------------------------------------------- note sidebar width */
 const SIDEBAR = { min: 160, max: 420, def: 220, editorMin: 280 };
-function clampSidebar(w) {
+function clampSidebar(w: number): number {
   const paneW = notesPane.getBoundingClientRect().width || 1000;
   const max = Math.max(SIDEBAR.min, Math.min(SIDEBAR.max, paneW - SIDEBAR.editorMin));
   return Math.round(Math.min(max, Math.max(SIDEBAR.min, w)));
 }
-function applySidebarWidth(w) {
+function applySidebarWidth(w: number): number {
   const width = clampSidebar(w);
   $('.note-list').style.width = `${width}px`;
   return width;
 }
 (() => {
   const bar = $('#listSplitter');
-  let dragging = false, startX = 0, startW = 0, pending = null, frame = 0;
+  let dragging = false, startX = 0, startW = 0, frame = 0;
+  let pending: number | null = null;
   bar.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -726,24 +786,33 @@ function applySidebarWidth(w) {
     document.body.classList.remove('resizing');
     settings.sidebarWidth = applySidebarWidth(pending ?? startW);
     pending = null;
-    api.settings.set({ sidebarWidth: settings.sidebarWidth });
+    void api.settings.set({ sidebarWidth: settings.sidebarWidth });
   };
   bar.addEventListener('pointerup', (e) => { if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId); finish(); });
   bar.addEventListener('pointercancel', finish);
   bar.addEventListener('lostpointercapture', finish);
   bar.addEventListener('dblclick', () => {
     settings.sidebarWidth = applySidebarWidth(SIDEBAR.def);
-    api.settings.set({ sidebarWidth: settings.sidebarWidth });
+    void api.settings.set({ sidebarWidth: settings.sidebarWidth });
   });
   // Keep the saved width valid when the notes pane gets narrower (window or center divider).
   new ResizeObserver(() => applySidebarWidth(settings.sidebarWidth || SIDEBAR.def)).observe(notesPane);
 })();
 
-// Dropping a file anywhere else must never navigate the window away.
-window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('drop', (e) => e.preventDefault());
+// Files dropped from the desktop: onto the editor they go into the note (images inline,
+// other files as their path); onto a terminal, their paths are typed in.
+void api.onFileDrop((paths, x, y) => {
+  const target = document.elementFromPoint(x, y);
+  if (!paths.length || !target) return;
+  if (target.closest('#editor') && notes.current) { void editor.dropPaths(paths, x, y); return; }
+  const t = activeTab();
+  if (target.closest('.term-stack') && t?.ptyId && !t.exited) {
+    t.term.paste(paths.map(quotePath).join(' ') + ' ');
+    t.term.focus();
+  }
+});
 
-function togglePane(which) {
+function togglePane(which: 'notes' | 'term'): void {
   const cls = which === 'notes' ? 'notes-hidden' : 'term-hidden';
   const other = which === 'notes' ? 'term-hidden' : 'notes-hidden';
   workspace.classList.remove(other);
@@ -756,49 +825,59 @@ $('#toggleNotes').addEventListener('click', () => togglePane('notes'));
 $('#toggleTerm').addEventListener('click', () => togglePane('term'));
 
 /* ========================================================================
+   WINDOW: title bar buttons (Windows / Linux; macOS keeps its traffic lights)
+   ======================================================================== */
+async function syncMaximized(): Promise<void> {
+  document.body.classList.toggle('maximized', await api.win.isMaximized().catch(() => false));
+}
+$('#winMin').addEventListener('click', () => void api.win.minimize());
+$('#winMax').addEventListener('click', () => void api.win.toggleMaximize());
+$('#winClose').addEventListener('click', () => void api.win.close());
+
+/* ========================================================================
    SETTINGS
    ======================================================================== */
-const fields = {
+const fields: Record<string, keyof Settings> = {
   sFullAccess: 'fullAccess', sCwd: 'cwd', sNotesDir: 'notesDir', sOrKey: 'openrouterKey',
   sOrModel: 'openrouterModel', sOllamaUrl: 'ollamaUrl', sOllamaModel: 'ollamaModel', sFontSize: 'fontSize',
 };
-function openSettings() {
+function openSettings(): void {
   for (const [id, k] of Object.entries(fields)) {
-    const el = document.getElementById(id);
-    if (el.type === 'checkbox') el.checked = !!settings[k]; else el.value = settings[k] ?? '';
+    const el = document.getElementById(id) as HTMLInputElement;
+    if (el.type === 'checkbox') el.checked = !!settings[k]; else el.value = String(settings[k] ?? '');
   }
-  $('#sOrKey').type = 'password'; $('#revealKey').textContent = 'Show';
+  $<HTMLInputElement>('#sOrKey').type = 'password'; $('#revealKey').textContent = 'Show';
   $('#settingsModal').hidden = false;
 }
-function closeSettings() { $('#settingsModal').hidden = true; }
+function closeSettings(): void { $('#settingsModal').hidden = true; }
 $('#openSettings').addEventListener('click', openSettings);
 $('#closeSettings').addEventListener('click', closeSettings);
 $('#cancelSettings').addEventListener('click', closeSettings);
-$('#settingsModal').addEventListener('mousedown', (e) => { if (e.target.id === 'settingsModal') closeSettings(); });
+$('#settingsModal').addEventListener('mousedown', (e) => { if ((e.target as Element).id === 'settingsModal') closeSettings(); });
 $('#revealKey').addEventListener('click', () => {
-  const el = $('#sOrKey');
+  const el = $<HTMLInputElement>('#sOrKey');
   el.type = el.type === 'password' ? 'text' : 'password';
   $('#revealKey').textContent = el.type === 'password' ? 'Show' : 'Hide';
 });
-for (const b of document.querySelectorAll('[data-pick]')) {
+for (const b of document.querySelectorAll<HTMLElement>('[data-pick]')) {
   b.addEventListener('click', async () => {
-    const input = document.getElementById(b.dataset.pick);
+    const input = document.getElementById(b.dataset.pick!) as HTMLInputElement;
     const p = await api.settings.pickFolder(input.value || settings.notesDir);
     if (p) input.value = p;
   });
 }
-for (const a of document.querySelectorAll('[data-href]')) {
-  a.addEventListener('click', (e) => { e.preventDefault(); api.openExternal(a.dataset.href); });
+for (const a of document.querySelectorAll<HTMLElement>('[data-href]')) {
+  a.addEventListener('click', (e) => { e.preventDefault(); api.openExternal(a.dataset.href!); });
 }
 $('#saveSettings').addEventListener('click', async () => {
-  const patch = {};
+  const patch: Record<string, unknown> = {};
   for (const [id, k] of Object.entries(fields)) {
-    const el = document.getElementById(id);
+    const el = document.getElementById(id) as HTMLInputElement;
     patch[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) || 13 : el.value.trim();
   }
   const dirChanged = patch.notesDir !== settings.notesDir;
   await flushSave();
-  settings = { ...settings, ...(await api.settings.set(patch)) };
+  settings = { ...settings, ...(await api.settings.set(patch as Partial<Settings>)) };
   for (const t of tabs.values()) {
     t.term.options.fontSize = settings.fontSize;
     t.term.options.letterSpacing = cellSpacing(settings.fontSize);
@@ -811,33 +890,51 @@ $('#saveSettings').addEventListener('click', async () => {
   toast('Settings saved — new tabs use the new settings');
 });
 
-const shortPath = (p) => (settings.home && p.startsWith(settings.home) ? '~' + p.slice(settings.home.length) : p);
+const shortPath = (p: string) => (settings.home && p.startsWith(settings.home) ? '~' + p.slice(settings.home.length) : p);
 
 /* ========================================================================
    SHORTCUTS + BOOT
    ======================================================================== */
+// Browser keys that make no sense in an app (reload, print, find, view source, history…).
+// preventDefault stops the webview acting on them; the focused terminal still receives them.
+function isBrowserKey(e: KeyboardEvent): boolean {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (['F3', 'F5', 'F7'].includes(e.key)) return true;
+  if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !document.activeElement?.closest('.term-stack')) return true;
+  return ctrl && (['r', 'p', 'f', 'g', 'u', 'j', 'h', 'o', 's'].includes(k) || (e.shiftKey && ['i', 'j', 'delete'].includes(k)));
+}
+
 window.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === 'F12' || (ctrl && e.shiftKey && e.key.toLowerCase() === 'i')) { e.preventDefault(); api.toggleDevtools(); return; }
+  if (isBrowserKey(e)) e.preventDefault();
   if (e.key === 'Escape') { closeMenu(); if (!$('#settingsModal').hidden) closeSettings(); }
   if (!ctrl) return;
   const k = e.key.toLowerCase();
   const inTerm = !!document.activeElement?.closest('.term-stack');
-  if (k === 'n' && !e.shiftKey && !inTerm) { e.preventDefault(); newNote(); }
+  if (k === 'n' && !e.shiftKey && !inTerm) { e.preventDefault(); void newNote(); }
   else if (k === 't') { e.preventDefault(); if (workspace.classList.contains('term-hidden')) togglePane('term'); openMenu(); }
-  else if (k === 's') { e.preventDefault(); flushSave(); }
+  else if (k === 's') { e.preventDefault(); void flushSave(); }
   else if (e.key === '1') { e.preventDefault(); togglePane('notes'); }
   else if (e.key === '2') { e.preventDefault(); togglePane('term'); }
   else if (e.key === 'Tab' && tabs.size) {
     e.preventDefault();
     const keys = [...tabs.keys()];
-    const i = keys.indexOf(activeKey);
+    const i = keys.indexOf(activeKey!);
     activateTab(keys[(i + (e.shiftKey ? -1 : 1) + keys.length) % keys.length]);
   }
 }, true);
 
-window.addEventListener('beforeunload', () => { if (notes.dirty) api.notes.write(notes.current, editor.value); });
+// No browser context menu (Reload, Inspect…); Amber's own menus call preventDefault themselves.
+document.addEventListener('contextmenu', (e) => {
+  if (!(e.target as Element).closest('input, textarea')) e.preventDefault();
+});
 
-async function loadNotes() {
+// Save the open note before the window goes away.
+void api.win.onCloseRequested(flushSave);
+
+async function loadNotes(): Promise<void> {
   await refreshList();
   if (!notes.list.length) {
     const name = await api.notes.create('Welcome');
@@ -848,14 +945,13 @@ async function loadNotes() {
 }
 
 // The welcome note names this platform's shell and modifier key.
-function welcomeText() {
-  const mac = settings.platform === 'darwin';
-  return WELCOME.replace('__SHELL__', agentOf('shell').name).replace(/Ctrl\+(?!Tab)/g, mac ? '⌘' : 'Ctrl+');
+function welcomeText(): string {
+  return WELCOME.replace('__SHELL__', agentOf('shell').name).replace(/Ctrl\+(?!Tab)/g, isMac() ? '⌘' : 'Ctrl+');
 }
 
 // The terminal measures its cell size from the font when it opens, so make sure
 // the bundled fonts are loaded before any terminal is created.
-async function loadFonts() {
+async function loadFonts(): Promise<void> {
   const loads = ['400', '600'].flatMap((w) => [
     document.fonts.load(`${w} 13px "JetBrains Mono Variable"`),
     document.fonts.load(`${w} 13px "Geist Variable"`),
@@ -866,20 +962,53 @@ async function loadFonts() {
 (async function boot() {
   await loadFonts();
   settings = await api.settings.get();
-  if (settings.platform === 'darwin') document.body.classList.add('mac');
-  const isWin = settings.platform === 'win32';
-  agentOf('shell').name = isWin ? 'PowerShell' : 'Terminal';
-  if (!isWin) AGENTS.splice(0, AGENTS.length, ...AGENTS.filter((a) => !a.windowsOnly));
+  document.body.classList.add(isMac() ? 'mac' : isWin() ? 'win' : 'linux');
+  agentOf('shell').name = isWin() ? 'PowerShell' : 'Terminal';
+  if (!isWin()) AGENTS.splice(0, AGENTS.length, ...AGENTS.filter((a) => !a.windowsOnly));
+  $('#themeHint').textContent = isMac() ? 'Applies instantly. System follows your macOS setting.'
+    : isWin() ? 'Applies instantly. System follows your Windows setting.'
+      : 'Applies instantly. System follows your desktop setting.';
   applyTheme(false);
-  $('#themeToggle').addEventListener('click', () => setTheme(currentTheme() === 'dark' ? 'light' : 'dark'));
-  for (const b of document.querySelectorAll('[data-theme-opt]')) b.addEventListener('click', () => setTheme(b.dataset.themeOpt));
+  $('#themeToggle').addEventListener('click', () => void setTheme(currentTheme() === 'dark' ? 'light' : 'dark'));
+  for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) {
+    b.addEventListener('click', () => void setTheme(b.dataset.themeOpt as ThemeSetting));
+  }
   applySplit(settings.split || 0.5);
   applySidebarWidth(settings.sidebarWidth || SIDEBAR.def);
   $('#folderLabel').textContent = shortPath(settings.notesDir);
   $('#toggleNotes').classList.add('active');
   $('#toggleTerm').classList.add('active');
+  void syncMaximized();
+  void api.win.onResized(() => void syncMaximized());
   renderAgentPickers();
   renderTabs();
   await loadNotes();
   editor.focus();
+  await api.ready();
+  if (settings.smoke) await smokeTest();
 })();
+
+// CI (--smoke-test): open a shell tab and run a command through it exactly as typed
+// input would go: xterm.js → pty → shell → pty → xterm.js.
+async function smokeTest(): Promise<void> {
+  const shell = isWin() ? 'PowerShell' : 'the login shell';
+  try {
+    await openTab('shell');
+    const t = activeTab();
+    if (!t?.ptyId) throw new Error('the terminal did not start');
+    const cmd = isWin() ? 'echo amber-smoke-$(1+1)' : 'echo amber-smoke-$((1+1))';
+    t.term.paste(cmd);
+    api.term.write(t.ptyId, '\r');
+    let text = '';
+    for (const end = Date.now() + 45000; Date.now() < end;) {
+      await new Promise((r) => setTimeout(r, 250));
+      const buf = t.term.buffer.active;
+      text = Array.from({ length: buf.length }, (_, i) => buf.getLine(i)?.translateToString(true) ?? '').join('\n');
+      // The echoed command line shows "amber-smoke-$(1+1)"; only the output has "-2".
+      if (text.includes('amber-smoke-2')) return void api.smokeResult(true, `page loaded, ${shell} ran in a terminal tab`);
+    }
+    await api.smokeResult(false, `no output from ${shell}: ${JSON.stringify(text.trim().slice(-300))}`);
+  } catch (e) {
+    await api.smokeResult(false, String(e));
+  }
+}
