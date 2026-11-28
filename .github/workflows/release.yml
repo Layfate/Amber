@@ -123,7 +123,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "Amber $GITHUB_REF_NAME" --notes "$(cat <<'EOF'
-          Amber is built with **Rust and Tauri 2**: a small native app, about a 3 MB download. The built-in agent (Ollama / OpenRouter) is a native Rust program, so it no longer needs Node.js.
+          Amber is built with **Rust and Tauri 2**: a small native app, about a 5 MB download. The built-in agent (Ollama / OpenRouter) is a native Rust program, so it no longer needs Node.js.
 
           ## Downloads
 

@@ -1,6 +1,9 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+*.jpg binary
+*.gif binary
+*.mp4 binary
 
 # Language stats: brand-icon SVG data from LobeHub Icons / Simple Icons, not Amber code
 src/logos.ts linguist-vendored
