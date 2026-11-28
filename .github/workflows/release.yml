@@ -118,6 +118,8 @@ jobs:
         with:
           path: files
           merge-multiple: true
+      - name: Write checksums
+        run: cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,6 +141,10 @@ jobs:
           - **Windows:** SmartScreen may warn: click *More info* → *Run anyway*. Amber uses the WebView2 runtime that ships with Windows 10/11.
           - **macOS:** after dragging Amber to Applications, run `xattr -cr /Applications/Amber.app` once in Terminal, then open it.
           - **Linux:** `sudo apt install ./Amber-*.deb`, or `chmod +x Amber-*.AppImage` and run it.
+
+          To check a download, compare its SHA-256 with `SHA256SUMS.txt`: `sha256sum -c SHA256SUMS.txt --ignore-missing` on Linux, `shasum -a 256 <file>` on macOS, `Get-FileHash <file>` in PowerShell.
+
+          Agents start in **safe mode**: Claude Code, Codex and the built-in agent keep their permission prompts. *Full computer access* can be turned on in Settings, which explains the risks first.
 
           Upgrading from the earlier Electron build: your notes and settings carry over. The OpenRouter API key has to be entered again once (it now lives in your system's credential store).
           EOF

@@ -20,9 +20,11 @@
   <a href="https://github.com/Layfate/Amber/releases/latest"><b>Download</b></a> ·
   <a href="#demo">Demo</a> ·
   <a href="#ai-agents">AI agents</a> ·
+  <a href="#agent-permissions">Permissions</a> ·
   <a href="#galaxy-view">Galaxy view</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#build-from-source">Build from source</a>
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
 </p>
 
 <picture>
@@ -38,6 +40,7 @@
 - [Demo](#demo)
 - [Features](#features)
 - [AI agents](#ai-agents)
+- [Agent permissions](#agent-permissions)
 - [Galaxy view](#galaxy-view)
 - [Benchmarks](#benchmarks)
 - [Install](#install)
@@ -48,6 +51,7 @@
 - [Build from source](#build-from-source)
 - [Architecture](#architecture)
 - [Upgrading from the Electron build](#upgrading-from-the-electron-build)
+- [Roadmap](#roadmap)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -127,6 +131,32 @@ The Ollama and OpenRouter tabs run `amber-agent`, a small Rust program that ship
 | `edit_file` | replaces one exact piece of text in a file |
 | `list_dir` | lists a folder |
 
+## Agent permissions
+
+Agents start in **safe mode**: Amber starts each agent with its normal safety checks turned on, so it asks you before it acts beyond what you have already allowed.
+
+| | Safe mode (default) | Full computer access |
+|---|---|---|
+| **Claude Code** | its normal permission prompts: asks before it edits files or runs commands you haven't allowed | started with `--dangerously-skip-permissions`: no prompts |
+| **Codex** | its normal approvals and sandbox: works inside the working folder and asks before going further | started with `--dangerously-bypass-approvals-and-sandbox`: no prompts and no sandbox |
+| **Ollama / OpenRouter** (built-in agent) | `allow? [y/N]` before `run_command`, `write_file` and `edit_file`; reading files and listing folders don't ask | runs every tool right away |
+| **Grok, Terminal, Command Prompt** | not changed by this setting: Grok follows its own settings, and a shell runs what you type | not changed |
+
+The current mode shows under **Start an agent**, and the built-in agent prints it when it starts. The setting applies to tabs opened after you change it.
+
+### The risks of full access
+
+Full access is useful when you trust the task and don't want to approve every step, but it removes the last check between the model and your computer. With full access on, an agent can, without asking:
+
+- **delete or overwrite files** anywhere your user account can reach, not only in the notes folder. Starting in the notes folder is not a sandbox.
+- **run any program**, install packages, push to git, and change system settings.
+- **read private files** such as SSH keys, browser profiles and `.env` secrets, and send them over the network.
+- **follow instructions hidden in what it reads.** A note, web page or file can contain text written to steer the agent (prompt injection), and nobody gets asked before it acts on it.
+
+Models make mistakes even without an attacker: a wrong path or a too-broad command can do real damage. If you turn full access on, keep your notes folder in git or backed up, give the agent narrow tasks, and turn it off again when you're done. Settings shows these risks whenever the switch is on.
+
+Updating from 1.0.3 or earlier, where full access was on by default: Amber 1.0.4 switches it off once. Turn it back on in Settings if you want it.
+
 ## Galaxy view
 
 <p align="center"><img src="assets/galaxy.gif" width="720" alt="The galaxy view switching between Constellations, Orbits and Galaxy, then searching for Kyoto"></p>
@@ -178,7 +208,7 @@ Run it yourself on Windows after a release build: `powershell -ExecutionPolicy B
 
 ## Install
 
-Download the latest version from [**Releases**](https://github.com/Layfate/Amber/releases/latest).
+Download the latest version from [**Releases**](https://github.com/Layfate/Amber/releases/latest). Every release is built and smoke-tested by [GitHub Actions](.github/workflows/release.yml) from the tagged commit, so you can see exactly what went into each file.
 
 | System | File | Size |
 |---|---|---:|
@@ -196,6 +226,52 @@ The builds aren't code-signed yet, so your system may ask before opening Amber t
 - **Windows:** if SmartScreen appears, click *More info* → *Run anyway*.
 - **macOS:** drag Amber to Applications, run `xattr -cr /Applications/Amber.app` once in Terminal, then open it.
 - **Linux:** `sudo apt install ./Amber-*.deb`, or `chmod +x Amber-*.AppImage` and run it.
+
+### Step by step
+
+<details>
+<summary><b>Windows</b></summary>
+
+1. Download `Amber-<version>-Windows-x64-Setup.exe`.
+2. Run it. If SmartScreen says *Windows protected your PC*, click *More info* → *Run anyway*.
+3. The installer adds Amber to the Start menu. It installs for your user only, so it doesn't need administrator rights.
+
+No install: unzip `Amber-<version>-Windows-x64-Portable.zip` anywhere and run `Amber.exe`. Keep `amber-agent.exe` next to it.
+
+To uninstall, use *Settings → Apps → Installed apps → Amber*. Your notes stay in `Documents\Amber`.
+
+</details>
+
+<details>
+<summary><b>macOS</b></summary>
+
+1. Download the `.dmg` for your Mac: `arm64` for Apple Silicon (M1 and later), `x64` for Intel. Apple menu → *About This Mac* shows which you have.
+2. Open the `.dmg` and drag Amber to Applications.
+3. Because the app isn't signed yet, run this once in Terminal: `xattr -cr /Applications/Amber.app`
+4. Open Amber from Applications or Spotlight.
+
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
+
+- **Debian, Ubuntu and derivatives:** `sudo apt install ./Amber-<version>-Linux-amd64.deb` (or `arm64`). Amber then appears in your app launcher, and `sudo apt remove amber` removes it.
+- **Any distribution:** `chmod +x Amber-<version>-Linux-x86_64.AppImage && ./Amber-<version>-Linux-x86_64.AppImage`
+
+</details>
+
+### Check your download
+
+From 1.0.4, each release includes `SHA256SUMS.txt`. Compare it with the file you downloaded:
+
+```sh
+sha256sum -c SHA256SUMS.txt --ignore-missing      # Linux
+shasum -a 256 Amber-*.dmg                         # macOS: compare with the line in SHA256SUMS.txt
+```
+
+```powershell
+Get-FileHash .\Amber-*-Setup.exe                  # Windows PowerShell: compare with SHA256SUMS.txt
+```
 
 Amber uses the system web view: WebView2 on Windows (built into Windows 10 and 11), WebKit on macOS, and WebKitGTK on Linux (the `.deb` installs it).
 
@@ -240,7 +316,7 @@ Open Settings with the gear icon.
 
 | Setting | What it does | Default |
 |---|---|---|
-| **Full computer access** | Agents act without asking: Claude Code gets `--dangerously-skip-permissions`, Codex gets `--dangerously-bypass-approvals-and-sandbox`, and the built-in agent runs commands and edits files right away. Turn it off and they ask before each action. Applies to newly opened tabs. | On |
+| **Full computer access** | Off: agents keep their normal permission prompts. On: they act without asking (see [Agent permissions](#agent-permissions) for exactly what changes and the risks). Applies to newly opened tabs. | Off |
 | **Terminal working folder** | Where new terminals start | the notes folder |
 | **Notes folder** | Where notes are stored | `Documents/Amber` |
 | **OpenRouter API key and model** | Used by the OpenRouter tab. The key is kept in the system credential store. | `anthropic/claude-sonnet-4.5` |
@@ -254,7 +330,7 @@ Settings are stored as JSON in the app's config folder (`%APPDATA%\com.amber.not
 - **Local first.** Notes are files on your disk. Amber has no account, no cloud sync and no telemetry.
 - **Network use.** Amber itself only connects to the endpoint you configure for the built-in agent (Ollama on your machine, or OpenRouter). The CLIs you start in tabs (Claude Code, Codex, Grok) connect to their own services, exactly as they do in any other terminal.
 - **Secrets.** The OpenRouter key is kept in Windows Credential Manager, the macOS Keychain or the Secret Service on Linux, not in a plain file.
-- **Full access is a choice.** With *Full computer access* on, agents can run commands and change files without asking. Turn it off in Settings if you want to approve every action.
+- **Safe by default.** Agents keep their own permission prompts and sandboxes. *Full computer access* removes those prompts; it is off unless you turn it on, and Settings explains the risks first ([Agent permissions](#agent-permissions)).
 
 ## Build from source
 
@@ -313,6 +389,10 @@ git tag v1.0.3 && git push origin v1.0.3
 ## Upgrading from the Electron build
 
 Amber was first built with Electron. When you install the Rust + Tauri version, your notes stay where they are and your settings are picked up from the old install on first start. Enter your OpenRouter API key once more: Amber now keeps it in the system credential store instead of Electron's encrypted file.
+
+## Roadmap
+
+What's planned next, and why, is in [ROADMAP.md](ROADMAP.md). The short version: code-signed builds and auto-updates, finer agent permissions, note search and links, and more agents.
 
 ## Contributing
 
