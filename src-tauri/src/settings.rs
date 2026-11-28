@@ -17,8 +17,11 @@ pub struct Settings {
     pub notes_dir: String,
     /// Working directory for terminals (empty: the notes folder).
     pub cwd: String,
-    /// Agents may run commands / edit files without asking.
+    /// Agents may run commands / edit files without asking. Off by default.
     pub full_access: bool,
+    /// Set once the safe-mode default has been applied. Builds before 1.0.4 saved
+    /// `fullAccess: true` for everyone, so those settings are moved to safe mode once.
+    pub access_reviewed: bool,
     pub openrouter_key: String,
     pub openrouter_model: String,
     pub ollama_url: String,
@@ -46,7 +49,8 @@ impl Default for Settings {
         Self {
             notes_dir: String::new(),
             cwd: String::new(),
-            full_access: true,
+            full_access: false,
+            access_reviewed: true,
             openrouter_key: String::new(),
             openrouter_model: "anthropic/claude-sonnet-4.5".into(),
             ollama_url: "http://localhost:11434".into(),
@@ -97,7 +101,15 @@ impl Store {
         });
 
         let mut s: Settings = raw
-            .and_then(|v| serde_json::from_value(v).ok())
+            .and_then(|v| {
+                let mut s: Settings = serde_json::from_value(v.clone()).ok()?;
+                // Settings from before 1.0.4 have no accessReviewed: start them in safe mode.
+                if v.get("accessReviewed").is_none() {
+                    s.full_access = false;
+                    s.access_reviewed = true;
+                }
+                Some(s)
+            })
             .unwrap_or_default();
 
         // Electron's safeStorage blobs can't be read here; the key has to be entered again.

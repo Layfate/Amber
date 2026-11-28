@@ -127,10 +127,20 @@
           <label class="toggle-row">
             <div>
               <div class="label">Full computer access</div>
-              <div class="hint">Agents run commands and edit files without asking. Claude uses <code>--dangerously-skip-permissions</code>, Codex uses <code>--dangerously-bypass-approvals-and-sandbox</code>. Applies to newly opened tabs.</div>
+              <div class="hint">Off (recommended): agents keep their normal permission prompts. On: they act without asking. Claude uses <code>--dangerously-skip-permissions</code>, Codex uses <code>--dangerously-bypass-approvals-and-sandbox</code>. Applies to newly opened tabs.</div>
             </div>
             <input type="checkbox" id="sFullAccess" class="switch" />
           </label>
+          <div class="risk-box" id="fullAccessRisk" hidden>
+            <div class="risk-title">With full access, an agent can do anything you can do on this computer, without asking:</div>
+            <ul>
+              <li>delete or overwrite files anywhere your user account can reach, not only in the notes folder;</li>
+              <li>run any program or script, install packages, and change system settings;</li>
+              <li>read private files such as SSH keys, browser data and <code>.env</code> secrets, and send them over the network;</li>
+              <li>follow instructions hidden in a note, a web page or a file it reads (prompt injection).</li>
+            </ul>
+            <div>Models make mistakes. Turn this on only for folders you have backed up, and turn it off when you don't need it.</div>
+          </div>
           <div class="field">
             <div class="label">Terminal working folder</div>
             <div class="row">

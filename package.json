@@ -1,7 +1,7 @@
 {
   "name": "amber",
   "productName": "Amber",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "description": "Amber: a modern notepad with built-in AI agent terminals (Claude, Codex, Grok, Ollama, OpenRouter).",

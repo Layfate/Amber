@@ -646,6 +646,8 @@ The right side is a real terminal running AI agents:
 
 Agents start in your notes folder, so you can ask things like "summarize all my notes" or "turn this note into a todo list" and watch this page update live.
 
+Agents start in safe mode: Claude Code, Codex and the built-in agent keep their permission prompts and ask before acting. You can turn on full access in Settings ⚙, but read the warning there first.
+
 Shortcuts
 • Ctrl+Enter: send the selection (or the whole note) to the active AI
 • Ctrl+N: new note
@@ -1416,8 +1418,14 @@ function openSettings(): void {
     if (el.type === 'checkbox') el.checked = !!settings[k]; else el.value = String(settings[k] ?? '');
   }
   $<HTMLInputElement>('#sOrKey').type = 'password'; $('#revealKey').textContent = 'Show';
+  syncRiskBox();
   $('#settingsModal').hidden = false;
 }
+// The risks of full access are spelled out whenever the switch is on.
+function syncRiskBox(): void {
+  $('#fullAccessRisk').hidden = !$<HTMLInputElement>('#sFullAccess').checked;
+}
+$('#sFullAccess').addEventListener('change', syncRiskBox);
 function closeSettings(): void { $('#settingsModal').hidden = true; }
 $('#openSettings').addEventListener('click', openSettings);
 $('#closeSettings').addEventListener('click', closeSettings);
