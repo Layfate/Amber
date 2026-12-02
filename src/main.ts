@@ -21,6 +21,7 @@ import { api, type NoteFont, type TermFont, type NoteInfo, type NoteSort, type S
 import { Galaxy, type GalaxyNote } from './galaxy';
 import { logoSvg } from './logos';
 import { NoteEditor } from './note-editor';
+import { FindBar } from './find-bar';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 let settings = {} as Settings;
@@ -138,6 +139,14 @@ const editor = new NoteEditor($('#editor'), {
     ]);
   },
 });
+
+// Ctrl+F: find words in the open note.
+const findBar = new FindBar($('#findBar'), editor.el);
+function openFind(): void {
+  if (workspace.classList.contains('notes-hidden')) togglePane('notes');
+  closeGalaxy();
+  findBar.open();
+}
 
 function setSaveState(text: string): void { $('#saveState').textContent = text; }
 
@@ -619,6 +628,7 @@ function galaxyNotes(): GalaxyNote[] {
 }
 function openGalaxy(): void {
   if (workspace.classList.contains('notes-hidden')) togglePane('notes');
+  findBar.close(false);
   galaxy.setNotes(galaxyNotes());
   galaxy.setQuery($<HTMLInputElement>('#search').value);
   galaxy.open();
@@ -651,12 +661,13 @@ Agents start in safe mode: Claude Code, Codex and the built-in agent keep their 
 Shortcuts
 • Ctrl+Enter: send the selection (or the whole note) to the active AI
 • Ctrl+N: new note
+• Ctrl+F: find words in the note (Enter / Shift+Enter for next / previous)
 • Ctrl+G: galaxy view, a map of all your notes
 • Drag notes in the list to reorder them, or pin one to keep it on top
 • Ctrl+T: new agent terminal
 • Ctrl+Tab: next terminal tab
 • Drag terminal tabs to move them; scroll the wheel over them to see the rest
-• Ctrl+1 / Ctrl+2: show or hide the notepad / terminal
+• Ctrl+1 / Ctrl+2: show or hide the notepad / terminal (Amber remembers a hidden terminal)
 • Drag the bar in the middle to resize, double-click it to reset
 `;
 
@@ -1233,6 +1244,7 @@ new ResizeObserver(() => fitTab(activeTab())).observe($('#termStack'));
 function activeTab(): Tab | undefined { return activeKey == null ? undefined : tabs.get(activeKey); }
 
 function sendToTerminal(text: string, submit: boolean): boolean {
+  showTerm();
   const t = activeTab();
   if (!t || t.exited || !t.ptyId) { toast('Open an agent on the right first'); openMenu(); return false; }
   const id = t.ptyId;
@@ -1387,13 +1399,25 @@ function togglePane(which: 'notes' | 'term'): void {
   const other = which === 'notes' ? 'term-hidden' : 'notes-hidden';
   workspace.classList.remove(other);
   workspace.classList.toggle(cls);
-  if (workspace.classList.contains('notes-hidden')) closeGalaxy();
-  $('#toggleNotes').classList.toggle('active', !workspace.classList.contains('notes-hidden'));
-  $('#toggleTerm').classList.toggle('active', !workspace.classList.contains('term-hidden'));
-  requestAnimationFrame(() => fitTab(activeTab()));
+  applyPaneState();
 }
+function applyPaneState(): void {
+  const notesHidden = workspace.classList.contains('notes-hidden');
+  const termHidden = workspace.classList.contains('term-hidden');
+  if (notesHidden) { closeGalaxy(); findBar.close(false); }
+  $('#toggleNotes').classList.toggle('active', !notesHidden);
+  $('#toggleTerm').classList.toggle('active', !termHidden);
+  // Remember a hidden AI panel, so people who only use the notepad keep it closed.
+  if (!!settings.termHidden !== termHidden) {
+    settings.termHidden = termHidden;
+    void api.settings.set({ termHidden });
+  }
+  if (!termHidden) requestAnimationFrame(() => fitTab(activeTab()));
+}
+function showTerm(): void { if (workspace.classList.contains('term-hidden')) togglePane('term'); }
 $('#toggleNotes').addEventListener('click', () => togglePane('notes'));
 $('#toggleTerm').addEventListener('click', () => togglePane('term'));
+$('#hideTerm').addEventListener('click', () => { togglePane('term'); editor.focus(); });
 
 /* ========================================================================
    WINDOW: title bar buttons (Windows / Linux; macOS keeps its traffic lights)
@@ -1495,11 +1519,14 @@ window.addEventListener('keydown', (e) => {
     if (!$('#settingsModal').hidden) closeSettings();
     else if (galaxy.isOpen && $('#ctxMenu').hidden) closeGalaxy();
   }
+  if (e.key === 'F3' && findBar.isOpen) { findBar.step(e.shiftKey ? -1 : 1); return; }
   if (!ctrl) return;
   const k = e.key.toLowerCase();
   const inTerm = !!document.activeElement?.closest('.term-stack');
   if (k === 'n' && !e.shiftKey && !inTerm) { e.preventDefault(); void newNote(); }
-  else if (k === 't') { e.preventDefault(); if (workspace.classList.contains('term-hidden')) togglePane('term'); openMenu(); }
+  // In a terminal, Ctrl+F stays the shell's own key (cursor forward).
+  else if (k === 'f' && !e.shiftKey && !e.altKey && !inTerm) { e.preventDefault(); openFind(); }
+  else if (k === 't') { e.preventDefault(); showTerm(); openMenu(); }
   else if (k === 's') { e.preventDefault(); void flushSave(); }
   else if (k === 'g' && !e.shiftKey && !inTerm) { e.preventDefault(); if (galaxy.isOpen) closeGalaxy(); else openGalaxy(); }
   else if (e.key === '1') { e.preventDefault(); togglePane('notes'); }
@@ -1564,8 +1591,8 @@ async function loadFonts(): Promise<void> {
   applySplit(settings.split || 0.5);
   applySidebarWidth(settings.sidebarWidth || SIDEBAR.def);
   $('#folderLabel').textContent = shortPath(settings.notesDir);
-  $('#toggleNotes').classList.add('active');
-  $('#toggleTerm').classList.add('active');
+  workspace.classList.toggle('term-hidden', !!settings.termHidden);
+  applyPaneState();
   void syncMaximized();
   void api.win.onResized(() => void syncMaximized());
   renderAgentPickers();

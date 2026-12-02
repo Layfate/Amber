@@ -28,6 +28,8 @@ export interface Settings {
   noteSort: NoteSort;
   noteFont: NoteFont;
   termFont: TermFont;
+  /** The AI terminal panel is closed (notepad only). */
+  termHidden?: boolean;
   // read-only, added by the back end
   platform: Platform;
   home: string;

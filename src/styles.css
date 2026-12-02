@@ -253,6 +253,38 @@ body.resizing .term-stack { pointer-events: none; }
   color: var(--text-3); white-space: pre-wrap; pointer-events: none;
 }
 .editor ::selection, .search::selection, .note-title::selection { background: var(--selection); }
+
+/* Ctrl+F: floats over the editor's top-right corner, just below the title. */
+.editor-head { position: relative; z-index: 6; }
+.find-bar {
+  position: absolute; right: var(--s-4); top: calc(100% + var(--s-1)); width: min(360px, calc(100% - var(--s-8)));
+  height: calc(var(--h-compact) + var(--s-2)); display: flex; align-items: center; gap: 2px; padding: 0 var(--s-1) 0 var(--s-3);
+  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
+  animation: pop .12s ease-out;
+}
+.find-bar[hidden] { display: none; }
+/* Room above the first line so the bar never covers text. */
+.editor.finding { padding-top: calc(var(--h-compact) + var(--s-5)); }
+.find-bar:focus-within { border-color: var(--accent-line); }
+.find-bar.no-match { border-color: var(--danger); }
+.find-icon { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+.find-input {
+  flex: 1; min-width: 0; height: 100%; padding: 0 var(--s-2); border: 0; outline: none; background: transparent;
+  font-size: var(--fs-sm); color: var(--text);
+}
+.find-input::placeholder { color: var(--text-3); }
+.find-input::selection { background: var(--selection); }
+.find-count { flex: none; padding-right: var(--s-1); color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-bar.no-match .find-count { color: var(--danger); }
+.find-bar .icon-btn { width: 24px; height: 24px; }
+.find-bar .icon-btn svg { width: 14px; height: 14px; }
+.find-case { font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
+.find-case.active { background: var(--accent-soft); }
+::highlight(amber-find) { background-color: var(--selection); color: inherit; }
+::highlight(amber-find-current) { background-color: var(--accent); color: var(--on-accent); }
+
+/* Close the AI panel from its own tab bar; the titlebar button or Ctrl+2 brings it back. */
+.hide-term { margin-left: auto; }
 .editor-foot {
   height: var(--h-bar); flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-2);
   padding: 0 var(--s-3) 0 var(--s-6); border-top: 1px solid var(--line); color: var(--text-3); font-size: var(--fs-xs);
