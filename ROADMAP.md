@@ -2,10 +2,10 @@
 
 Amber is a local-first notepad with AI coding agents in real terminals beside it. This page lists what's planned next and why. Plans change as people use Amber and report what they need, so [open an issue](https://github.com/Layfate/Amber/issues) if something here matters to you, or if something is missing.
 
-## Where Amber is now (1.0.4)
+## Where Amber is now (1.0.5)
 
 - Stable releases for Windows x64, macOS (Apple Silicon and Intel) and Linux (x64 and ARM64), each built and smoke-tested by CI from the tagged commit, with SHA-256 checksums.
-- Markdown notes as plain files, live reload when an agent edits a note, per-note undo history, galaxy view.
+- Markdown notes as plain files, live reload when an agent edits a note, per-note undo history, find in note (Ctrl+F), galaxy view.
 - Claude Code, Codex, Grok, Ollama, OpenRouter and plain shells in tabs.
 - Safe mode by default, with full access as an opt-in that explains its risks.
 
@@ -41,6 +41,7 @@ Amber is free, MIT-licensed, and built by one developer. Support pays for things
 
 ## Done
 
+- **1.0.5:** find in note with Ctrl+F; close the AI panel to use Amber as a plain notepad, remembered across restarts.
 - **1.0.4:** safe mode by default with a clear risk warning for full access; SHA-256 checksums on releases; step-by-step install instructions.
 - **1.0.3:** movable, scrollable terminal tabs; terminal fonts.
 - **1.0.2:** Amber icon on the agent sidecar; four note fonts.

@@ -42,6 +42,8 @@ pub struct Settings {
     pub note_font: String,
     /// Typeface of the terminals: "jetbrains-mono" | "cascadia-code" | "fira-code" | "geist-mono" | "ibm-plex-mono"
     pub term_font: String,
+    /// The AI terminal panel is closed, for people who only use the notepad.
+    pub term_hidden: bool,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             note_sort: "recent".into(),
             note_font: "geist".into(),
             term_font: "jetbrains-mono".into(),
+            term_hidden: false,
         }
     }
 }

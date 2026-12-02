@@ -294,11 +294,12 @@ On macOS, use <kbd>⌘</kbd> wherever <kbd>Ctrl</kbd> is listed.
 |---|---|
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Send the selection (or the whole note) to the active agent |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | New note |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find words in the note: <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> for the next / previous match, <kbd>Esc</kbd> to close |
 | <kbd>Ctrl</kbd>+<kbd>G</kbd> | Galaxy view |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo in the note |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | New agent terminal |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | Next terminal tab |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd> / <kbd>Ctrl</kbd>+<kbd>2</kbd> | Show or hide the notepad / the terminal |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> / <kbd>Ctrl</kbd>+<kbd>2</kbd> | Show or hide the notepad / the terminal (a hidden terminal stays hidden after a restart) |
 | <kbd>Ctrl</kbd>+<kbd>V</kbd> | Paste in the terminal: text as text, copied files as their paths, images as attachments\* |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy when text is selected, otherwise interrupt |
 | Right-click | In the terminal: copy if text is selected, otherwise paste |
@@ -306,7 +307,7 @@ On macOS, use <kbd>⌘</kbd> wherever <kbd>Ctrl</kbd> is listed.
 
 \* Claude Code and Codex receive pasted images through their own image-paste key; other tabs get the path of a temporary PNG. <kbd>Alt</kbd>+<kbd>V</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> work too.
 
-Drag the bar between the panes to resize them; double-click it to reset.
+Drag the bar between the panes to resize them; double-click it to reset. To use Amber as a plain notepad, close the AI panel with the button at the right of its tab bar; agents keep running, and the titlebar button or <kbd>Ctrl</kbd>+<kbd>2</kbd> brings it back.
 
 ## Settings
 
