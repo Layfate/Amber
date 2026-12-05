@@ -283,6 +283,53 @@ body.resizing .term-stack { pointer-events: none; }
 ::highlight(amber-find) { background-color: var(--selection); color: inherit; }
 ::highlight(amber-find-current) { background-color: var(--accent); color: var(--on-accent); }
 
+/* [[links]]: painted with the Highlight API, so the note's text stays plain Markdown. */
+::highlight(amber-link) { color: var(--accent-text); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
+::highlight(amber-link-missing) { color: var(--text-3); text-decoration: underline dashed; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.editor.over-link { cursor: pointer; }
+
+.link-suggest {
+  position: fixed; left: 0; top: 0; z-index: 60; width: 260px; padding: var(--s-1);
+  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm); color: var(--text-2); animation: pop-in .12s ease-out;
+}
+@keyframes pop-in { from { opacity: 0; transform: translateY(-2px); } }
+.ls-head, .ls-foot { padding: var(--s-1) var(--s-2); color: var(--text-3); font-size: var(--fs-2xs); }
+.ls-foot { border-top: 1px solid var(--line); margin-top: var(--s-1); }
+.ls-item {
+  display: flex; align-items: center; gap: var(--s-2); height: 28px; padding: 0 var(--s-2); border-radius: var(--r-md);
+  cursor: pointer; white-space: nowrap; overflow: hidden;
+}
+.ls-item span { overflow: hidden; text-overflow: ellipsis; }
+.ls-item svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; color: var(--text-3); }
+.ls-item.active { background: var(--accent-soft); color: var(--text); }
+.ls-item.active svg, .ls-item.create { color: var(--accent-text); }
+.ls-item.create svg { color: var(--accent-text); }
+
+/* Notes that link to the open one, under the editor. */
+.backlinks {
+  flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2);
+  max-height: 64px; overflow-y: auto; padding: var(--s-2) var(--s-3) var(--s-2) var(--s-6);
+  border-top: 1px solid var(--line); font-size: var(--fs-xs);
+}
+.backlinks[hidden] { display: none; }
+.bl-label { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--text-3); margin-right: var(--s-1); }
+.bl-label svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bl-chip {
+  height: 22px; padding: 0 var(--s-2); border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft);
+  color: var(--accent-text); font-size: var(--fs-xs); cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: background var(--ease), border-color var(--ease);
+}
+.bl-chip:hover { background: var(--selection); border-color: var(--accent); }
+
+/* Full-text search results in the note list. */
+.note-item mark { background: var(--selection); color: inherit; border-radius: 2px; }
+.note-item .n-hit { color: var(--text-2); }
+.n-count {
+  display: inline-block; min-width: 16px; margin-right: 5px; padding: 0 4px; border-radius: 999px; text-align: center;
+  background: var(--accent-soft); color: var(--accent-text); font-size: 10px; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
+}
+
 /* Close the AI panel from its own tab bar; the titlebar button or Ctrl+2 brings it back. */
 .hide-term { margin-left: auto; }
 .editor-foot {

@@ -47,7 +47,7 @@
     <section class="pane notes-pane" id="notesPane">
       <aside class="note-list">
         <div class="list-head">
-          <input id="search" class="search" placeholder="Search notes…" spellcheck="false" />
+          <input id="search" class="search" placeholder="Search all notes…" spellcheck="false" />
           <button class="icon-btn" id="sortNotes" title="Sort notes">
             <svg viewBox="0 0 24 24"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg>
           </button>
@@ -74,7 +74,8 @@
           </div>
           <div class="find-bar" id="findBar" role="search" hidden></div>
         </div>
-        <div id="editor" class="editor" role="textbox" aria-multiline="true" data-placeholder="Start writing…&#10;&#10;Paste or drop images right into the note.&#10;Select text and press Ctrl+Enter to send it to the AI on the right."></div>
+        <div id="editor" class="editor" role="textbox" aria-multiline="true" data-placeholder="Start writing…&#10;&#10;Paste or drop images right into the note.&#10;Type [[ to link another note.&#10;Select text and press Ctrl+Enter to send it to the AI on the right."></div>
+        <div class="backlinks" id="backlinks" hidden></div>
         <div class="editor-foot">
           <span id="stats">0 words</span>
           <div class="foot-actions">

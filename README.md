@@ -77,7 +77,9 @@ Notes and AI agents usually live in different apps. You copy text from your note
 | **AI agent terminals** | Claude Code, Codex, Grok, Ollama, OpenRouter, PowerShell or your login shell, and Command Prompt, each in its own tab. |
 | **Send to AI** | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends the selection (or the whole note) to the active agent. **@ note file** gives the agent the note's path so it can edit it. |
 | **Live updates** | When an agent changes a note on disk, the editor reloads it. The change goes into the note's undo history like any other edit. |
-| **Galaxy view** | Every note as a star, in three looks: Constellations, Orbits and Galaxy. Type to search and matching stars light up. |
+| **Links between notes** | Type `[[` to link another note. <kbd>Ctrl</kbd>+click a link to open it (or create it). Each note lists the notes that link to it, and renaming a note updates the links that point at it. |
+| **Full-text search** | The search box looks inside every note, not just titles, and shows the matching line. Opening a result highlights the words in the note. |
+| **Galaxy view** | Every note as a star, in two looks: Constellations and Galaxy. Your `[[links]]` are drawn as gold lines between stars, and search lights up matching stars. |
 | **Organize** | Pin notes to the top. Sort by last edited, by name, or by your own drag-and-drop order. |
 | **Tabs that keep up** | Drag terminal tabs to reorder them. Scroll the tab strip when many tabs are open. |
 | **Fonts and themes** | Five note fonts and five terminal fonts, all bundled so they work offline. Light, dark, or follow the system. |
@@ -164,10 +166,9 @@ Updating from 1.0.3 or earlier, where full access was on by default: Amber 1.0.4
 Press <kbd>Ctrl</kbd>+<kbd>G</kbd> (or the eye icon) to see all your notes at once:
 
 - **Constellations** groups notes into Pinned, Today, This week, This month and Earlier.
-- **Orbits** shows notes as planets circling a drifting sun. Pinned notes orbit closest, and bigger notes are bigger planets.
 - **Galaxy** places notes on the arms of a turning spiral galaxy. Pinned notes sit near the core, and bigger notes shine brighter.
 
-Type to search and matching stars light up. Click a star to open its note, scroll to zoom, drag to pan, and press <kbd>Esc</kbd> to go back.
+Links between notes are drawn as gold arcs, with light running along them, and hovering a star shows how many notes it's linked with. Type to search (titles and note contents) and matching stars light up. Click a star to open its note, scroll to zoom, drag to pan, and press <kbd>Esc</kbd> to go back.
 
 ## Benchmarks
 
@@ -296,6 +297,8 @@ On macOS, use <kbd>⌘</kbd> wherever <kbd>Ctrl</kbd> is listed.
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | New note |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find words in the note: <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> for the next / previous match, <kbd>Esc</kbd> to close |
 | <kbd>Ctrl</kbd>+<kbd>G</kbd> | Galaxy view |
+| <kbd>[</kbd><kbd>[</kbd> | Link to another note (pick it with the arrow keys, <kbd>Enter</kbd> or <kbd>Tab</kbd>) |
+| <kbd>Ctrl</kbd>+click a link | Open the linked note, or create it if it doesn't exist yet |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo in the note |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | New agent terminal |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | Next terminal tab |

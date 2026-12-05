@@ -38,7 +38,13 @@ export interface Settings {
   smoke: boolean;
 }
 
-export interface NoteInfo { name: string; file: string; mtime: number; size: number; preview: string }
+export interface NoteInfo {
+  name: string; file: string; mtime: number; size: number; preview: string;
+  /** Notes this one links to with [[...]], as written. */
+  links: string[];
+}
+
+export interface SearchHit { name: string; count: number; snippets: { line: number; text: string }[] }
 
 export type ClipboardPayload =
   | { type: 'files'; paths: string[] }
@@ -79,7 +85,10 @@ export const api = {
     read: (name: string) => invoke<string>('notes_read', { name }),
     write: (name: string, content: string) => invoke<boolean>('notes_write', { name, content }),
     create: (base?: string) => invoke<string>('notes_create', { base }),
-    rename: (oldName: string, newName: string) => invoke<string>('notes_rename', { oldName, newName }),
+    /** Also rewrites [[links]] to the old name; `relinked` is how many notes changed. */
+    rename: (oldName: string, newName: string) => invoke<{ name: string; relinked: number }>('notes_rename', { oldName, newName }),
+    /** Full-text search over every note's contents. */
+    search: (query: string) => invoke<SearchHit[]>('notes_search', { query }),
     remove: (name: string) => invoke<boolean>('notes_delete', { name }),
     path: (name: string) => invoke<string>('notes_path', { name }),
     /** Image bytes go as the raw request body, not JSON. */
