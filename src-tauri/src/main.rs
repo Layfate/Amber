@@ -280,6 +280,7 @@ fn main() {
             notes::notes_rename,
             notes::notes_delete,
             notes::notes_path,
+            notes::notes_search,
             notes::notes_save_image,
             notes::notes_import_image,
             notes::notes_asset_path,

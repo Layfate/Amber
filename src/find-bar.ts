@@ -86,6 +86,17 @@ export class FindBar {
     this.search(true);
   }
 
+  /** Open the bar searching for `query` from the top of the note (e.g. a search result was opened). */
+  openWith(query: string): void {
+    this.input.value = query;
+    this.el.hidden = false;
+    this.editor.classList.add('finding');
+    this.matches = this.find(query);
+    this.index = this.matches.length ? 0 : -1;
+    this.el.classList.toggle('no-match', !this.matches.length);
+    this.paint(true);
+  }
+
   /** Close the bar; with `focusEditor`, the current match is left selected in the note. */
   close(focusEditor: boolean): void {
     if (!this.isOpen) return;

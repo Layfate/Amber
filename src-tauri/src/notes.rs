@@ -1,6 +1,11 @@
 //! Notes are plain .md (or .txt) files in the notes folder. Images pasted or dropped
 //! into a note live in <notes>/assets and are referenced as ![](assets/<file>), so
 //! agents see them as ordinary files.
+//!
+//! Notes link to each other with [[Note name]] (also [[Note name|label]] and
+//! [[Note name#heading]]). The list reports each note's links so the UI can show
+//! backlinks and draw them in the galaxy view, and renaming a note rewrites the
+//! links that point at it.
 
 use crate::AppState;
 use regex::Regex;
@@ -23,6 +28,10 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 static UNSAFE_CHARS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
 static IMG_MD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]]*\]\([^)]*\)").unwrap());
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+/// [[target]], [[target#heading]], [[target|label]]: group 1 is the target, group 2 the rest.
+static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\[\]\n|#]+)((?:#[^\[\]\n|]*)?(?:\|[^\[\]\n]*)?)\]\]").unwrap());
+/// Notes bigger than this are skipped when reading links and searching.
+const MAX_SCAN: u64 = 4 * 1024 * 1024;
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 
 pub fn safe_name(n: &str) -> String {
@@ -78,6 +87,44 @@ pub struct NoteInfo {
     /// File size in bytes.
     size: u64,
     preview: String,
+    /// Notes this one links to with [[...]], as written, each once.
+    links: Vec<String>,
+}
+
+/// Is this a note file (.md or .txt)? Returns the name without the extension.
+fn note_stem(file: &str) -> Option<&str> {
+    let lower = file.to_lowercase();
+    if lower.ends_with(".md") { Some(&file[..file.len() - 3]) } else if lower.ends_with(".txt") { Some(&file[..file.len() - 4]) } else { None }
+}
+
+fn read_text(p: &Path, size: u64) -> Option<String> {
+    if size > MAX_SCAN {
+        return None;
+    }
+    fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+pub fn links_in(text: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    LINK.captures_iter(text)
+        .map(|c| c[1].trim().to_string())
+        .filter(|t| !t.is_empty() && seen.insert(t.to_lowercase()))
+        .collect()
+}
+
+/// Point every [[old]] link at `new` instead, keeping any #heading and |label.
+pub fn relink(text: &str, old: &str, new: &str) -> Option<String> {
+    let old = old.to_lowercase();
+    let mut changed = false;
+    let out = LINK.replace_all(text, |c: &regex::Captures| {
+        if c[1].trim().to_lowercase() == old {
+            changed = true;
+            format!("[[{new}{}]]", &c[2])
+        } else {
+            c[0].to_string()
+        }
+    });
+    changed.then(|| out.into_owned())
 }
 
 fn preview_of(p: &Path) -> String {
@@ -99,11 +146,11 @@ pub fn notes_list(state: State<AppState>) -> Res<Vec<NoteInfo>> {
         .flatten()
         .filter_map(|e| {
             let file = e.file_name().to_string_lossy().into_owned();
-            let lower = file.to_lowercase();
-            let stem_len = if lower.ends_with(".md") { file.len() - 3 } else if lower.ends_with(".txt") { file.len() - 4 } else { return None };
+            let name = note_stem(&file)?.to_string();
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
             let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs_f64() * 1000.0;
-            Some(NoteInfo { name: file[..stem_len].to_string(), preview: preview_of(&e.path()), file, mtime, size: meta.len() })
+            let links = read_text(&e.path(), meta.len()).map(|t| links_in(&t)).unwrap_or_default();
+            Some(NoteInfo { name, preview: preview_of(&e.path()), file, mtime, size: meta.len(), links })
         })
         .collect();
     out.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
@@ -134,19 +181,118 @@ pub fn notes_create(state: State<AppState>, base: Option<String>) -> Res<String>
     Ok(name)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renamed {
+    name: String,
+    /// How many notes had [[links]] to the old name rewritten.
+    relinked: usize,
+}
+
 #[tauri::command]
-pub fn notes_rename(state: State<AppState>, old_name: String, new_name: String) -> Res<String> {
+pub fn notes_rename(state: State<AppState>, old_name: String, new_name: String) -> Res<Renamed> {
     let dir = notes_dir(&state);
     let target = safe_name(&new_name);
     if target == old_name {
-        return Ok(old_name);
+        return Ok(Renamed { name: old_name, relinked: 0 });
     }
     let from = existing_note(&dir, &old_name);
     // A case-only rename is the same file on Windows and macOS: rename in place.
     let name = if target.to_lowercase() == old_name.to_lowercase() { target } else { unique_name(&dir, &target) };
     let ext = from.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "md".into());
     fs::rename(&from, dir.join(format!("{name}.{ext}"))).map_err(err)?;
-    Ok(name)
+    let relinked = relink_all(&dir, &old_name, &name);
+    Ok(Renamed { name, relinked })
+}
+
+/// Rewrite [[old]] links in every note. A note that can't be read or written is left as it was.
+fn relink_all(dir: &Path, old: &str, new: &str) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .filter(|e| note_stem(&e.file_name().to_string_lossy()).is_some())
+        .filter(|e| {
+            let size = e.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+            let Some(text) = read_text(&e.path(), size) else { return false };
+            match relink(&text, old, new) {
+                Some(out) => fs::write(e.path(), out).is_ok(),
+                None => false,
+            }
+        })
+        .count()
+}
+
+#[derive(Serialize)]
+pub struct Snippet {
+    /// 1-based line number.
+    line: usize,
+    text: String,
+}
+
+#[derive(Serialize)]
+pub struct SearchHit {
+    name: String,
+    /// Matches in the note (in its text, not counting image lines).
+    count: usize,
+    /// Up to three matching lines.
+    snippets: Vec<Snippet>,
+}
+
+/// Cut a long line down to about `width` characters around the match at char index `at`.
+fn snippet_around(line: &str, at: usize, len: usize, width: usize) -> String {
+    let chars: Vec<char> = line.trim_end().chars().collect();
+    if chars.len() <= width {
+        return chars.iter().collect::<String>().trim_start().to_string();
+    }
+    let start = at.saturating_sub(width.saturating_sub(len) / 3).min(chars.len().saturating_sub(width));
+    let end = (start + width).min(chars.len());
+    let mut s: String = chars[start..end].iter().collect();
+    if start > 0 { s = format!("…{}", s.trim_start()); }
+    if end < chars.len() { s.push('…'); }
+    s
+}
+
+/// Search the text of every note, case-insensitively. Notes with the most matches come first.
+#[tauri::command]
+pub fn notes_search(state: State<AppState>, query: String) -> Res<Vec<SearchHit>> {
+    search_dir(&notes_dir(&state), &query)
+}
+
+fn search_dir(dir: &Path, query: &str) -> Res<Vec<SearchHit>> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+    let nlen = needle.chars().count();
+    let mut hits: Vec<SearchHit> = fs::read_dir(dir)
+        .map_err(err)?
+        .flatten()
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let name = note_stem(&file)?.to_string();
+            let size = e.metadata().ok().filter(|m| m.is_file())?.len();
+            let text = read_text(&e.path(), size)?;
+            let (mut count, mut snippets) = (0, Vec::new());
+            for (i, line) in text.lines().enumerate() {
+                if IMG_MD.is_match(line) && IMG_MD.replace_all(line, "").trim().is_empty() {
+                    continue;   // an image line: its path isn't text the user wrote
+                }
+                let hay = line.to_lowercase();
+                let n = hay.matches(&needle).count();
+                if n == 0 {
+                    continue;
+                }
+                count += n;
+                if snippets.len() < 3 {
+                    let at = hay.find(&needle).map(|b| hay[..b].chars().count()).unwrap_or(0);
+                    snippets.push(Snippet { line: i + 1, text: snippet_around(line, at, nlen, 110) });
+                }
+            }
+            (count > 0).then_some(SearchHit { name, count, snippets })
+        })
+        .collect();
+    hits.sort_by_key(|h| std::cmp::Reverse(h.count));
+    Ok(hits)
 }
 
 #[tauri::command]
@@ -296,4 +442,63 @@ pub fn protocol(app: &AppHandle, req: &tauri::http::Request<Vec<u8>>) -> tauri::
         None => builder.status(404).body(Vec::new()),
     }
     .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_links_once_each() {
+        let t = "See [[Trip to Kyoto]] and [[trip to kyoto|the trip]], [[Ideas#Later]], [[ ]] and [not a link].";
+        assert_eq!(links_in(t), vec!["Trip to Kyoto", "Ideas"]);
+    }
+
+    #[test]
+    fn relinks_keeping_heading_and_label() {
+        let t = "[[Old]] [[old|label]] [[Old#Part]] [[Other]]";
+        assert_eq!(relink(t, "Old", "New").unwrap(), "[[New]] [[New|label]] [[New#Part]] [[Other]]");
+        assert!(relink("[[Other]]", "Old", "New").is_none());
+    }
+
+    fn temp_notes(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("amber-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn searches_note_text_but_not_image_paths() {
+        let dir = temp_notes("search");
+        fs::write(dir.join("Trip.md"), "Kyoto in spring
+![kyoto](assets/kyoto.png)
+Temples of KYOTO").unwrap();
+        fs::write(dir.join("Other.txt"), "nothing here").unwrap();
+        fs::write(dir.join("image.png"), "kyoto").unwrap();
+        let hits = search_dir(&dir, " kyoto ").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].name.as_str(), hits[0].count), ("Trip", 2));
+        assert_eq!(hits[0].snippets.iter().map(|s| s.line).collect::<Vec<_>>(), vec![1, 3]);
+        assert!(search_dir(&dir, "  ").unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rename_rewrites_links_in_every_note() {
+        let dir = temp_notes("relink");
+        fs::write(dir.join("A.md"), "see [[Old name]] and [[old name|it]]").unwrap();
+        fs::write(dir.join("B.md"), "no links").unwrap();
+        assert_eq!(relink_all(&dir, "Old name", "New name"), 1);
+        assert_eq!(fs::read_to_string(dir.join("A.md")).unwrap(), "see [[New name]] and [[New name|it]]");
+        assert_eq!(fs::read_to_string(dir.join("B.md")).unwrap(), "no links");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn snippet_keeps_the_match_visible() {
+        let line = format!("{}needle{}", "a".repeat(200), "b".repeat(200));
+        let s = snippet_around(&line, 200, 6, 60);
+        assert!(s.contains("needle") && s.starts_with('…') && s.ends_with('…'));
+    }
 }

@@ -1,19 +1,17 @@
-/* Galaxy — the notepad's map view, in three looks.
+/* Galaxy — the notepad's map view, in two looks.
  *
  * Constellations (default): notes grouped into named constellations (Pinned, Today,
  * This week, This month, Earlier), laid out in a tidy grid. Inside each group the
  * stars are spread evenly and joined by constellation lines; every star is labelled,
  * and typing searches: matching stars light up and the view glides to them.
  *
- * Orbits (default): the "helical" solar system. A sun drifts slowly forward through
- * space and every note is a planet circling it, so each orbit leaves a glowing spiral
- * trail behind. Inner planets coil tightly, outer ones stretch out. The camera drifts
- * on its own; drag to swing it around (it glides to a stop), scroll to zoom.
- *
  * Galaxy: every note is a star on the arms of a slowly turning spiral galaxy. The galaxy grows
  * (more arms, more dust, a wider disc) as the notepad gets more notes. Pinned notes
  * sit near the bright core, bigger notes shine brighter, and nearby stars are joined
  * into constellations with light pulses running along them.
+ *
+ * In both looks, [[links]] between notes are drawn as gold arcs with light running
+ * along them, and the hover card says how many notes a star is linked with.
  *
  * Plain 2D canvas: glows are pre-rendered sprites drawn additively, so even a few
  * thousand dust particles stay cheap. The loop only runs while the view is open.
@@ -29,6 +27,8 @@ export interface GalaxyNote {
   meta: string;
   /** Last edited (ms since epoch): sorts notes into Today / This week / … */
   mtime: number;
+  /** Names of the notes this one links to with [[...]] (only ones that exist). */
+  links: string[];
 }
 
 export interface GalaxyOptions {
@@ -43,23 +43,24 @@ interface Star { x: number; y: number; z: number; r: number; ph: number; sp: num
 interface Node {
   note: GalaxyNote; r: number; a: number; size: number; hue: number;
   x: number; y: number; hover: number; seen: number;
-  // orbit view
-  orbR: number; th0: number; om: number; wr: number; trailHue: number; depth: number; rad: number;
-  // constellation view: world position, its group, a drift phase, and how lit it is by the search
-  wx: number; wy: number; gi: number; ph: number; lit: number;
+  // constellation view: on-screen radius, world position, its group, a drift phase, and how lit it is by the search
+  rad: number; wx: number; wy: number; gi: number; ph: number; lit: number;
 }
 interface Group { label: string; hue: number; idx: number[]; gx: number; gy: number; r: number; edges: [number, number][] }
-interface Mote { x: number; y: number; z: number; s: number }
-type Mode = 'constellation' | 'orbit' | 'galaxy';
+type Mode = 'constellation' | 'galaxy';
 
-// Orbit view: the sun travels along +x; orbits lie in a plane at 60° to that path.
-const ORBIT_U = [0, 0, 1] as const;
-const ORBIT_W = [0.5, Math.sqrt(3) / 2, 0] as const;
-const TRAVEL = 0.075;        // world units per second
-const TRAIL_SECONDS = 38;    // how much of the past each trail shows
-const CAM_DIST = 4;
-const easeInOut = (x: number) => { x = Math.min(1, Math.max(0, x)); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
-interface Pulse { a: number; b: number; t: number; speed: number }
+interface Pulse { a: number; b: number; t: number; speed: number; arc: boolean }
+
+// [[link]] arcs: a quadratic curve bowing to one side of the straight line.
+const BOW = 0.2;
+function arcCtrl(ax: number, ay: number, bx: number, by: number): [number, number] {
+  return [(ax + bx) / 2 - (by - ay) * BOW, (ay + by) / 2 + (bx - ax) * BOW];
+}
+function arcAt(ax: number, ay: number, bx: number, by: number, t: number): [number, number] {
+  const [cx, cy] = arcCtrl(ax, ay, bx, by);
+  const u = 1 - t;
+  return [u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by];
+}
 interface Meteor { x: number; y: number; vx: number; vy: number; life: number; max: number }
 
 const TAU = Math.PI * 2;
@@ -127,19 +128,13 @@ export class Galaxy {
   private last = 0;
   private t = 0;           // seconds of animation
   private rot = 0;         // disc rotation (radians)
-  private simT = 0;        // orbit clock; slows to a stop while a planet is hovered
-  private camT = 0;        // camera drift clock
+  private camT = 0;        // drift clock; eases to a stop while a star is hovered
   private mode: Mode = 'constellation';
   private groups: Group[] = [];
   private cLinks: [number, number][] = [];
   private bounds = { x0: -1, y0: -1, x1: 1, y1: 1 };
   private query = '';
   private focusPending = false;
-  // orbit camera (radians); dragging sets the velocities, which then glide to rest
-  private yaw = -2.25; private pitch = 0.36; private yawVel = 0; private pitchVel = 0;
-  private cyw = 1; private syw = 0; private cpt = 1; private spt = 0; private F = 1; private ocx = 0; private ocy = 0;
-  private px = 0; private py = 0; private pf = 0; private pd = 0;   // last projection
-  private motes: Mote[] = [];
   private spin = 1;        // 1 = turning, eases to 0 while a star is hovered so it stays clickable
   private openedAt = 0;
   private reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -147,6 +142,9 @@ export class Galaxy {
   private notes: GalaxyNote[] = [];
   private nodes: Node[] = [];
   private links: [number, number][] = [];
+  private noteLinks: [number, number][] = [];   // real [[links]], each pair once
+  private degree: number[] = [];                // how many notes each one is linked with
+  private hits = new Set<string>();             // notes whose text matches the search
   private dust: Dust[] = [];
   private stars: Star[] = [];
   private pulses: Pulse[] = [];
@@ -167,7 +165,7 @@ export class Galaxy {
   private mx = 0; private my = 0;    // pointer, -1..1 (parallax)
   private pmx = 0; private pmy = 0;  // smoothed
   private hover: Node | null = null;
-  private drag: { x: number; y: number; px: number; py: number; moved: boolean; id: number; lx: number; ly: number; lt: number } | null = null;
+  private drag: { x: number; y: number; px: number; py: number; moved: boolean; id: number } | null = null;
   private warping = false;
 
   constructor(root: HTMLElement, opts: GalaxyOptions) {
@@ -180,7 +178,6 @@ export class Galaxy {
         <div class="galaxy-count"></div>
         <div class="galaxy-modes" role="radiogroup" aria-label="Look">
           <button type="button" data-mode="constellation">Constellations</button>
-          <button type="button" data-mode="orbit">Orbits</button>
           <button type="button" data-mode="galaxy">Galaxy</button>
         </div>
       </div>
@@ -200,7 +197,8 @@ export class Galaxy {
     root.querySelector('.galaxy-close')!.addEventListener('click', () => this.opts.onClose());
     try {
       const saved = localStorage.getItem('amber.galaxyMode');
-      if (saved === 'galaxy' || saved === 'orbit' || saved === 'constellation') this.mode = saved;
+      // An old saved 'orbit' look falls back to Constellations.
+      if (saved === 'galaxy' || saved === 'constellation') this.mode = saved;
     } catch { /* storage off */ }
     for (const b of root.querySelectorAll<HTMLElement>('[data-mode]')) {
       b.addEventListener('click', () => this.setMode(b.dataset.mode as Mode));
@@ -218,8 +216,6 @@ export class Galaxy {
     }, { passive: false });
     this.canvas.addEventListener('dblclick', () => {
       this.zoomTo = 1; this.panXTo = 0; this.panYTo = 0;
-      this.yawVel = this.pitchVel = 0;
-      this.yaw = -2.25; this.pitch = 0.36;
     });
   }
 
@@ -246,26 +242,24 @@ export class Galaxy {
         size: Math.min(11, 3.2 + Math.log2(1 + note.size / 180) * 1.25) + (note.pinned ? 1.5 : 0),
         hue: note.pinned ? 42 : PALETTE[(h >>> 8) % PALETTE.length],
         x: old?.x ?? 0, y: old?.y ?? 0, hover: old?.hover ?? 0, seen: old ? old.seen : this.t,
-        // Orbits: pinned notes circle closest to the sun; bigger notes are bigger planets.
-        orbR: 0.26 + 0.9 * (n <= 1 ? 0.35 : i / (n - 1)),
-        th0: rand() * TAU,
-        om: 0,
-        wr: 0.03 + Math.min(0.045, Math.log2(1 + note.size / 300) * 0.008) + (note.pinned ? 0.012 : 0),
-        trailHue: note.pinned ? 42 : 192 + (h % 34),
-        depth: old?.depth ?? 0, rad: old?.rad ?? 0,
+        rad: old?.rad ?? 0,
         wx: 0, wy: 0, gi: 0, ph: (h % 1000) / 1000 * TAU, lit: old?.lit ?? 1,
       };
     });
-    // Slow, smooth orbits: inner planets lap in ~15 s, the outermost in about a minute.
-    for (const node of this.nodes) {
-      node.om = 0.1 * Math.pow(node.orbR, -0.85);
-      const old = prev.get(node.note.name);
-      if (old) node.th0 = old.th0 + (old.om - node.om) * this.simT;   // keep its place if its orbit changed
-    }
     if (this.hover) this.hover = this.nodes.find((x) => x.note.name === this.hover!.note.name) ?? null;
+    this.buildNoteLinks();
     this.buildLinks();
     this.buildDust();
     this.layoutConstellations();
+    this.updateCount();
+  }
+
+  /** Notes whose contents match the search (the full-text search in the note list). */
+  setHits(names: Set<string>): void {
+    const same = names.size === this.hits.size && [...names].every((n) => this.hits.has(n));
+    if (same) return;
+    this.hits = names;
+    this.focusPending = !!this.query;
     this.updateCount();
   }
 
@@ -279,7 +273,7 @@ export class Galaxy {
   }
 
   private matches(n: Node): boolean {
-    return !this.query || n.note.name.toLowerCase().includes(this.query) || n.note.meta.toLowerCase().includes(this.query);
+    return !this.query || n.note.name.toLowerCase().includes(this.query) || n.note.meta.toLowerCase().includes(this.query) || this.hits.has(n.note.name);
   }
 
   private updateCount(): void {
@@ -302,7 +296,6 @@ export class Galaxy {
     this.openedAt = this.t;
     this.zoom = 0.6; this.zoomTo = 1;
     this.panX = this.panY = this.panXTo = this.panYTo = 0;
-    this.yawVel = this.pitchVel = 0;
     this.focusPending = !!this.query;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -319,6 +312,26 @@ export class Galaxy {
   }
 
   /* ----------------------------------------------------------- generation */
+  private buildNoteLinks(): void {
+    const index = new Map(this.nodes.map((n, i) => [n.note.name.toLowerCase(), i]));
+    const seen = new Set<string>();
+    this.noteLinks = [];
+    this.degree = this.nodes.map(() => 0);
+    this.nodes.forEach((n, i) => {
+      for (const target of n.note.links || []) {
+        const j = index.get(target.toLowerCase());
+        if (j === undefined || j === i) continue;
+        const k = i < j ? `${i}:${j}` : `${j}:${i}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        this.noteLinks.push(i < j ? [i, j] : [j, i]);
+        this.degree[i]++; this.degree[j]++;
+      }
+    });
+    this.pulses = [];
+    this.syncModeUi();
+  }
+
   private buildLinks(): void {
     // Join each star to its two nearest neighbours (in the galaxy's plane).
     const pts = this.nodes.map((n) => [Math.cos(n.a) * n.r, Math.sin(n.a) * n.r]);
@@ -422,10 +435,6 @@ export class Galaxy {
     this.buildStars();
     this.layoutConstellations();
     if (!this.nebula) this.buildNebula();
-    if (!this.motes.length) {
-      const rand = rng(777);
-      this.motes = Array.from({ length: 240 }, () => ({ x: -6 + rand() * 9, y: (rand() - 0.5) * 5, z: (rand() - 0.5) * 6, s: 0.4 + rand() * 1.1 }));
-    }
   }
 
   /* --------------------------------------------------------------- input */
@@ -456,20 +465,8 @@ export class Galaxy {
         this.setHover(null);
       }
       if (this.drag.moved) {
-        if (this.mode === 'orbit') {
-          const now = performance.now();
-          const mdx = e.clientX - this.drag.lx, mdy = e.clientY - this.drag.ly;
-          const step = Math.max(8, now - this.drag.lt) / 1000;
-          this.yaw += mdx * 0.0045;
-          this.pitch = Math.min(1.35, Math.max(-0.25, this.pitch + mdy * 0.0035));
-          // remember the swing so it glides on after release
-          this.yawVel = this.yawVel * 0.5 + (mdx * 0.0045 / step) * 0.5;
-          this.pitchVel = this.pitchVel * 0.5 + (mdy * 0.0035 / step) * 0.5;
-          this.drag.lx = e.clientX; this.drag.ly = e.clientY; this.drag.lt = now;
-        } else {
-          this.panXTo = this.panX = this.drag.px + dx;
-          this.panYTo = this.panY = this.drag.py + dy;
-        }
+        this.panXTo = this.panX = this.drag.px + dx;
+        this.panYTo = this.panY = this.drag.py + dy;
       }
       return;
     }
@@ -479,16 +476,13 @@ export class Galaxy {
   private onDown(e: PointerEvent): void {
     if (e.button !== 0 || this.warping) return;
     this.canvas.setPointerCapture(e.pointerId);
-    this.drag = { x: e.clientX, y: e.clientY, px: this.panX, py: this.panY, moved: false, id: e.pointerId, lx: e.clientX, ly: e.clientY, lt: performance.now() };
-    this.yawVel = this.pitchVel = 0;
+    this.drag = { x: e.clientX, y: e.clientY, px: this.panX, py: this.panY, moved: false, id: e.pointerId };
   }
 
   private onUp(e: PointerEvent): void {
     const d = this.drag;
     this.drag = null;
     this.canvas.classList.remove('panning');
-    // A drag that ended with the pointer standing still shouldn't fling the camera.
-    if (d && performance.now() - d.lt > 80) this.yawVel = this.pitchVel = 0;
     if (!d || d.moved || this.warping) return;
     const [x, y] = this.local(e);
     const hit = this.pick(x, y);
@@ -501,7 +495,8 @@ export class Galaxy {
     this.canvas.classList.toggle('on-star', !!n);
     if (!n) { this.card.hidden = true; return; }
     (this.card.querySelector('.gc-name') as HTMLElement).textContent = (n.note.pinned ? '📌 ' : '') + n.note.name;
-    (this.card.querySelector('.gc-meta') as HTMLElement).textContent = n.note.meta;
+    const deg = this.degree[this.nodes.indexOf(n)] || 0;
+    (this.card.querySelector('.gc-meta') as HTMLElement).textContent = n.note.meta + (deg ? ` · linked with ${deg} note${deg === 1 ? '' : 's'}` : '');
     this.card.hidden = false;
     this.placeCard(n);
   }
@@ -552,26 +547,16 @@ export class Galaxy {
     this.spin += ((this.hover || this.drag ? 0 : 1) - this.spin) * Math.min(1, dt * 3);
     const calm = this.reduced.matches ? 0.15 : 1;
     this.rot += dt * this.spin * 0.014 * calm;
-    this.simT += dt * (this.hover ? this.spin : 1) * calm;   // planets ease to a stop under the cursor
     this.camT += dt * this.spin * calm;
-    if (!this.drag) {
-      const glide = Math.exp(-dt * 2.2);
-      this.yaw += this.yawVel * dt;
-      this.pitch = Math.min(1.35, Math.max(-0.25, this.pitch + this.pitchVel * dt));
-      this.yawVel *= glide; this.pitchVel *= glide;
-    }
-    for (const m of this.motes) {   // space dust streaming past as the sun travels
-      m.x -= TRAVEL * dt * calm;
-      if (m.x < -6) m.x += 9;
-    }
     if (this.reduced.matches) return;
 
-    // light pulses running along the constellation lines
-    const links = this.mode === 'constellation' ? this.cLinks : this.mode === 'galaxy' ? this.links : [];
-    if (links.length && this.pulses.length < Math.min(18, links.length) && Math.random() < dt * (0.4 + links.length * 0.06)) {
+    // light pulses running along the lines: along the real [[links]] when there are any
+    const arc = this.noteLinks.length > 0;
+    const links = arc ? this.noteLinks : this.mode === 'constellation' ? this.cLinks : this.links;
+    if (links.length && this.pulses.length < Math.min(18, links.length + 2) && Math.random() < dt * (0.4 + links.length * 0.06)) {
       const [a, b] = links[Math.floor(Math.random() * links.length)];
       const flip = Math.random() < 0.5;
-      this.pulses.push({ a: flip ? b : a, b: flip ? a : b, t: 0, speed: 0.18 + Math.random() * 0.26 });
+      this.pulses.push({ a: flip ? b : a, b: flip ? a : b, t: 0, speed: 0.18 + Math.random() * 0.26, arc });
     }
     for (const p of this.pulses) p.t += dt * p.speed;
     this.pulses = this.pulses.filter((p) => p.t < 1);
@@ -594,7 +579,6 @@ export class Galaxy {
 
   private draw(): void {
     if (this.mode === 'constellation') this.drawConstellations();
-    else if (this.mode === 'orbit') this.drawOrbits();
     else this.drawGalaxy();
   }
 
@@ -682,9 +666,10 @@ export class Galaxy {
       grd.addColorStop(0, `rgb(${ca[0]},${ca[1]},${ca[2]})`);
       grd.addColorStop(1, `rgb(${cb[0]},${cb[1]},${cb[2]})`);
       ctx.strokeStyle = grd;
-      ctx.globalAlpha = (0.16 + hot * 0.5) * intro;
+      ctx.globalAlpha = ((this.noteLinks.length ? 0.06 : 0.16) + hot * (this.noteLinks.length ? 0.15 : 0.5)) * intro;
       ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
     }
+    this.drawNoteLinks(intro, () => 1);
     // pinned stars are tethered to the core
     ctx.setLineDash([2, 5]);
     for (const node of this.nodes) {
@@ -698,9 +683,9 @@ export class Galaxy {
     for (const p of this.pulses) {
       const A = this.nodes[p.a], B = this.nodes[p.b];
       if (!A || !B) continue;
-      const x = A.x + (B.x - A.x) * p.t, y = A.y + (B.y - A.y) * p.t;
+      const [x, y] = this.pulseAt(p, A, B);
       ctx.globalAlpha = Math.sin(p.t * Math.PI) * 0.9 * intro;
-      ctx.drawImage(this.nodeSprite(A.hue), x - 7, y - 7, 14, 14);
+      ctx.drawImage(this.nodeSprite(p.arc ? 42 : A.hue), x - 7, y - 7, 14, 14);
     }
 
     // the stars themselves
@@ -797,14 +782,14 @@ export class Galaxy {
   }
 
   private syncModeUi(): void {
-    const titles: Record<Mode, string> = { constellation: 'Constellations', orbit: 'Orbits', galaxy: 'Galaxy' };
+    const titles: Record<Mode, string> = { constellation: 'Constellations', galaxy: 'Galaxy' };
     const hints: Record<Mode, string> = {
       constellation: 'Type to find a note · click a star to open it · scroll to zoom · drag to pan · double-click to recenter',
-      orbit: 'Click a planet to open its note · drag to swing the camera · scroll to zoom · double-click to reset',
       galaxy: 'Click a star to open its note · scroll to zoom · drag to pan · double-click to recenter',
     };
     (this.root.querySelector('.galaxy-title') as HTMLElement).textContent = titles[this.mode];
-    (this.root.querySelector('.galaxy-hint') as HTMLElement).textContent = hints[this.mode];
+    (this.root.querySelector('.galaxy-hint') as HTMLElement).textContent =
+      hints[this.mode] + (this.noteLinks.length ? ' · gold lines are [[links]]' : '');
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-mode]')) {
       const on = b.dataset.mode === this.mode;
       b.classList.toggle('active', on);
@@ -812,270 +797,30 @@ export class Galaxy {
     }
   }
 
-  /* ------------------------------------------------------- orbits: drawing */
-  // World → screen with the current camera. Returns false behind the camera.
-  private project(x: number, y: number, z: number): boolean {
-    x += 0.45;   // frame the view a little behind the sun, where the trails are
-    const x1 = x * this.cyw - z * this.syw;
-    const z1 = x * this.syw + z * this.cyw;
-    const y2 = y * this.cpt - z1 * this.spt;
-    const z2 = y * this.spt + z1 * this.cpt;
-    const d = z2 + CAM_DIST;
-    if (d < 0.2) return false;
-    const f = this.F / d;
-    this.px = this.ocx + x1 * f;
-    this.py = this.ocy - y2 * f;
-    this.pf = f;
-    this.pd = d;
-    return true;
+  /* ------------------------------------------------------ [[links]]: drawing */
+  private pulseAt(p: Pulse, A: Node, B: Node): [number, number] {
+    return p.arc ? arcAt(A.x, A.y, B.x, B.y, p.t) : [A.x + (B.x - A.x) * p.t, A.y + (B.y - A.y) * p.t];
   }
 
-  // A planet's position in its orbit at angle th, shifted back along the path by `back`.
-  private orbitPoint(r: number, th: number, back: number): boolean {
-    const c = Math.cos(th) * r, s = Math.sin(th) * r;
-    return this.project(c * ORBIT_U[0] + s * ORBIT_W[0] - back, c * ORBIT_U[1] + s * ORBIT_W[1], c * ORBIT_U[2] + s * ORBIT_W[2]);
-  }
-
-  private drawOrbits(): void {
-    const { ctx, w, h, dpr } = this;
-    const slow = this.reduced.matches;
-    const since = this.t - this.openedAt;
-    const intro = slow ? 1 : easeInOut(since / 3.2);
-    const grow = slow ? 1 : easeOut(since / 4.5);
-    const drift = slow ? 0 : 1;
-
-    // Camera: user angle + a slow cinematic drift; the intro swings in from above.
-    const yaw = this.yaw + Math.sin(this.camT * 0.045) * 0.16 * drift + (1 - intro) * 0.9;
-    const pitch = this.pitch + Math.sin(this.camT * 0.031 + 1.3) * 0.06 * drift + (1 - intro) * 0.55;
-    this.cyw = Math.cos(yaw); this.syw = Math.sin(yaw);
-    this.cpt = Math.cos(pitch); this.spt = Math.sin(pitch);
-    const m = Math.min(w, h * 1.15);
-    const breathe = 1 + Math.sin(this.camT * 0.06) * 0.025 * drift;
-    this.F = m * 1.55 * this.zoom * breathe * (0.62 + 0.38 * intro);
-    this.ocx = w / 2 + this.panX;
-    this.ocy = h / 2 + this.panY;
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
-    const bg = ctx.createLinearGradient(0, 0, w * 0.4, h);
-    bg.addColorStop(0, '#070b1c');
-    bg.addColorStop(0.55, '#04060f');
-    bg.addColorStop(1, '#020309');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-
+  /** Gold arcs for the real [[links]]; `fade` scales each one (intro, search dimming). */
+  private drawNoteLinks(alpha: number, fade: (A: Node, B: Node) => number): void {
+    const { ctx } = this;
     ctx.globalCompositeOperation = 'lighter';
-
-    // distant stars: only the camera angle moves them
-    for (const s of this.stars) {
-      const tw = slow ? 0.8 : 0.5 + 0.5 * Math.abs(Math.sin(this.t * s.sp + s.ph));
-      const x = ((s.x * w - yaw * w * 0.22 * s.z) % w + w) % w;
-      const y = ((s.y * h + pitch * h * 0.3 * s.z) % h + h) % h;
-      ctx.globalAlpha = tw * (0.3 + s.z * 0.5);
-      if (s.r > 1.1) ctx.drawImage(this.whiteSprite, x - s.r * 3, y - s.r * 3, s.r * 6, s.r * 6);
-      else { ctx.fillStyle = '#dfe8ff'; ctx.fillRect(x, y, s.r, s.r); }
-    }
-
-    // nearby dust drifting past, which is what makes the system feel like it's travelling
-    ctx.fillStyle = '#9fc4ff';
-    for (const mo of this.motes) {
-      if (!this.project(mo.x, mo.y, mo.z)) continue;
-      const a = Math.min(1, (this.pf / this.F) * 3.2) * 0.5 * intro;
-      const s = mo.s * Math.min(2.2, this.pf / (this.F / CAM_DIST));
-      ctx.globalAlpha = a;
-      ctx.fillRect(this.px, this.py, s, s);
-    }
-
-    // the sun's own streak, trailing back along its path
-    const sunBack = TRAVEL * TRAIL_SECONDS * 1.15 * grow;
-    this.project(0, 0, 0);
-    const sx = this.px, sy = this.py, sf = this.pf, sd = this.pd;
-    if (this.project(-sunBack, 0, 0)) {
-      const ex = this.px, ey = this.py;
-      for (const [width, alpha] of [[0.16, 0.10], [0.07, 0.22], [0.022, 0.75]] as const) {
-        const grd = ctx.createLinearGradient(sx, sy, ex, ey);
-        grd.addColorStop(0, `rgba(255,214,120,${alpha})`);
-        grd.addColorStop(0.35, `rgba(255,170,70,${alpha * 0.55})`);
-        grd.addColorStop(1, 'rgba(255,140,40,0)');
-        ctx.strokeStyle = grd;
-        ctx.lineWidth = Math.max(1, width * sf);
-        ctx.lineCap = 'round';
-        ctx.globalAlpha = intro;
-        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
-      }
-    }
-
-    // spiral trails: each planet's path through space over the last TRAIL_SECONDS
-    const span = TRAIL_SECONDS * grow;
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const node of this.nodes) {
-      const steps = Math.min(320, Math.max(48, Math.ceil((span * node.om) / 0.05)));
-      const xs = new Float32Array(steps + 1), ys = new Float32Array(steps + 1), fs = new Float32Array(steps + 1);
-      const ok = new Uint8Array(steps + 1);
-      const th = node.th0 + node.om * this.simT;
-      for (let i = 0; i <= steps; i++) {
-        const tau = (span * i) / steps;
-        ok[i] = this.orbitPoint(node.orbR, th - node.om * tau, TRAVEL * tau) ? 1 : 0;
-        xs[i] = this.px; ys[i] = this.py; fs[i] = this.pf;
-      }
-      node.x = xs[0]; node.y = ys[0]; node.depth = this.depthOf(node, th);
-      const hot = Math.max(node.hover, node.note.active ? 0.55 : 0);
-      const [r, g, b] = hsl(node.trailHue, 92, node.note.pinned ? 62 : 64);
-      const CH = 6;   // fade in chunks: one stroke per chunk keeps this cheap
-      for (const [wWorld, aMul] of [[0.03, 0.09], [0.012, 0.26], [0.0045, 0.9]] as const) {
-        for (let i0 = 0; i0 < steps; i0 += CH) {
-          const i1 = Math.min(steps, i0 + CH);
-          const fade = Math.pow(1 - i0 / steps, 1.7);
-          if (fade < 0.01) break;
-          ctx.globalAlpha = fade * aMul * (0.75 + hot * 0.6) * intro;
-          ctx.strokeStyle = `rgb(${r},${g},${b})`;
-          ctx.lineWidth = Math.max(0.6, wWorld * fs[i0] * (1 + hot * 0.5));
-          ctx.beginPath();
-          let started = false;
-          for (let i = i0; i <= i1; i++) {
-            if (!ok[i]) { started = false; continue; }
-            if (!started) { ctx.moveTo(xs[i], ys[i]); started = true; } else ctx.lineTo(xs[i], ys[i]);
-          }
-          ctx.stroke();
-        }
+    for (const [a, b] of this.noteLinks) {
+      const A = this.nodes[a], B = this.nodes[b];
+      const f = fade(A, B) * alpha;
+      if (f <= 0.01) continue;
+      const hot = Math.max(A.hover, B.hover, A.note.active || B.note.active ? 0.5 : 0);
+      const [cx, cy] = arcCtrl(A.x, A.y, B.x, B.y);
+      for (const [w, al] of [[4, 0.07], [1.3, 0.5]] as const) {
+        ctx.strokeStyle = 'rgb(255,196,104)';
+        ctx.lineWidth = w * (1 + hot * 0.4);
+        ctx.globalAlpha = (al + hot * al * 0.9) * f;
+        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.quadraticCurveTo(cx, cy, B.x, B.y); ctx.stroke();
       }
     }
-
-    // bodies, far to near, so nearer planets cover farther ones and the sun
-    type Body = { depth: number; draw: () => void };
-    const bodies: Body[] = [{ depth: sd, draw: () => this.drawSun(sx, sy, sf, intro) }];
-    for (const node of this.nodes) {
-      const th = node.th0 + node.om * this.simT;
-      if (!this.orbitPoint(node.orbR, th, 0)) continue;
-      const x = this.px, y = this.py, f = this.pf;
-      node.x = x; node.y = y;
-      node.rad = Math.max(2.5, node.wr * f * (1 + node.hover * 0.35)) * (0.4 + 0.6 * grow);
-      bodies.push({ depth: this.pd, draw: () => this.drawPlanet(node, sx, sy, intro) });
-    }
-    bodies.sort((a, b) => b.depth - a.depth);
-    for (const b of bodies) b.draw();
-
-    // labels
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.font = '500 12px "Geist Variable", "Segoe UI", system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    const taken: [number, number, number, number][] = [];
-    const ranked = [...this.nodes].sort((a, b) =>
-      (Number(b.note.active) * 4 + Number(b.note.pinned) * 2 + b.rad / 20) - (Number(a.note.active) * 4 + Number(a.note.pinned) * 2 + a.rad / 20));
-    for (const node of ranked) {
-      if (node === this.hover) continue;
-      const label = node.note.name.length > 28 ? node.note.name.slice(0, 27) + '…' : node.note.name;
-      const x = node.x + node.rad + 7, y = node.y;
-      const box: [number, number, number, number] = [x - 2, y - 8, x + ctx.measureText(label).width + 2, y + 8];
-      if (taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
-      taken.push(box);
-      ctx.globalAlpha = (node.note.active || node.note.pinned ? 0.92 : 0.62) * intro;
-      ctx.strokeStyle = 'rgba(2,4,12,0.85)';
-      ctx.lineWidth = 3;
-      ctx.strokeText(label, x, y);
-      ctx.fillStyle = node.note.pinned ? '#ffd796' : '#e6eeff';
-      ctx.fillText(label, x, y);
-    }
-
-    // soft vignette
-    const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
-    vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, 'rgba(0,0,0,0.55)');
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, w, h);
-    if (this.hover) this.placeCard(this.hover);
-  }
-
-  private depthOf(node: Node, th: number): number {
-    this.orbitPoint(node.orbR, th, 0);
-    return this.pd;
-  }
-
-  private drawSun(x: number, y: number, f: number, intro: number): void {
-    const { ctx } = this;
-    const slow = this.reduced.matches;
-    const flick = slow ? 1 : 1 + Math.sin(this.t * 1.1) * 0.03 + Math.sin(this.t * 2.7) * 0.015;
-    const R = 0.12 * f * flick;
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.55 * intro;
-    ctx.drawImage(this.coreSprite, x - R * 7, y - R * 7, R * 14, R * 14);
-    ctx.globalAlpha = 0.8 * intro;
-    ctx.drawImage(this.coreSprite, x - R * 3, y - R * 3, R * 6, R * 6);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = intro;
-    const g = ctx.createRadialGradient(x - R * 0.25, y - R * 0.25, R * 0.1, x, y, R);
-    g.addColorStop(0, '#fffbe8');
-    g.addColorStop(0.45, '#ffd25a');
-    g.addColorStop(1, '#ff9a1f');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, R, 0, TAU); ctx.fill();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.9 * intro;
-    ctx.drawImage(this.whiteSprite, x - R * 1.6, y - R * 1.6, R * 3.2, R * 3.2);
-  }
-
-  private drawPlanet(node: Node, sunX: number, sunY: number, intro: number): void {
-    const { ctx } = this;
-    const { x, y, rad } = node;
-    const hue = node.note.pinned ? 40 : node.hue;
-    // a faint coloured glow around it
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = (0.35 + node.hover * 0.4) * intro;
-    ctx.drawImage(this.nodeSprite(hue), x - rad * 3.2, y - rad * 3.2, rad * 6.4, rad * 6.4);
-
-    // lit from the sun's side
-    let lx = sunX - x, ly = sunY - y;
-    const len = Math.hypot(lx, ly) || 1;
-    lx /= len; ly /= len;
-    const ring = node.note.pinned;
-    const tiltR = -0.38;
-    if (ring) this.drawRing(x, y, rad, tiltR, Math.PI, TAU, intro);   // back half of the ring
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = intro;
-    const [r1, g1, b1] = hsl(hue, 70, 78), [r2, g2, b2] = hsl(hue, 62, 48), [r3, g3, b3] = hsl(hue, 55, 10);
-    const grd = ctx.createRadialGradient(x + lx * rad * 0.45, y + ly * rad * 0.45, rad * 0.08, x, y, rad * 1.05);
-    grd.addColorStop(0, `rgb(${r1},${g1},${b1})`);
-    grd.addColorStop(0.5, `rgb(${r2},${g2},${b2})`);
-    grd.addColorStop(1, `rgb(${r3},${g3},${b3})`);
-    ctx.fillStyle = grd;
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill();
-    // thin atmosphere rim
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = `rgb(${r1},${g1},${b1})`;
-    ctx.lineWidth = Math.max(0.6, rad * 0.08);
-    ctx.globalAlpha = 0.35 * intro;
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.stroke();
-    if (ring) this.drawRing(x, y, rad, tiltR, 0, Math.PI, intro);       // front half
-
-    if (node.note.active) {
-      const ph = this.reduced.matches ? 0.5 : (this.t * 0.45) % 1;
-      ctx.strokeStyle = 'rgb(255,200,110)';
-      ctx.lineWidth = 1.2;
-      ctx.globalAlpha = (1 - ph) * 0.7 * intro;
-      ctx.beginPath(); ctx.arc(x, y, rad * (1.5 + ph * 2.2), 0, TAU); ctx.stroke();
-    }
-    if (node.hover > 0.02) {
-      ctx.strokeStyle = 'rgb(255,255,255)';
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = node.hover * 0.55;
-      ctx.beginPath(); ctx.arc(x, y, rad * 1.9, 0, TAU); ctx.stroke();
-    }
-  }
-
-  private drawRing(x: number, y: number, rad: number, tilt: number, a0: number, a1: number, intro: number): void {
-    const { ctx } = this;
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 0.85 * intro;
-    ctx.strokeStyle = 'rgba(255,214,150,0.75)';
-    ctx.lineWidth = Math.max(1, rad * 0.28);
-    ctx.beginPath(); ctx.ellipse(x, y, rad * 2.05, rad * 0.55, tilt, a0, a1); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,240,210,0.6)';
-    ctx.lineWidth = Math.max(0.6, rad * 0.08);
-    ctx.beginPath(); ctx.ellipse(x, y, rad * 1.6, rad * 0.43, tilt, a0, a1); ctx.stroke();
+    ctx.lineCap = 'butt';
   }
 
   /* ------------------------------------------------ constellations: layout */
@@ -1254,13 +999,14 @@ export class Galaxy {
         ctx.stroke();
       });
     });
+    this.drawNoteLinks(1, (A, B) => easeOut((since - 0.9 - Math.max(A.gi, B.gi) * 0.22) / 0.9) * Math.min(A.lit, B.lit));
     for (const p of this.pulses) {
       const A = this.nodes[p.a], B = this.nodes[p.b];
       if (!A || !B) continue;
-      const x = A.x + (B.x - A.x) * p.t, y = A.y + (B.y - A.y) * p.t;
+      const [x, y] = this.pulseAt(p, A, B);
       ctx.globalAlpha = Math.sin(p.t * Math.PI) * 0.8 * Math.min(A.lit, B.lit);
       const g = this.groups[A.gi];
-      ctx.drawImage(this.nodeSprite(g ? g.hue : 42), x - 6, y - 6, 12, 12);
+      ctx.drawImage(this.nodeSprite(p.arc ? 42 : g ? g.hue : 42), x - 6, y - 6, 12, 12);
     }
 
     // stars

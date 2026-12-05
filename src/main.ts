@@ -17,11 +17,12 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { api, type NoteFont, type TermFont, type NoteInfo, type NoteSort, type Settings, type ThemeSetting } from './api';
+import { api, type NoteFont, type TermFont, type NoteInfo, type NoteSort, type SearchHit, type Settings, type ThemeSetting } from './api';
 import { Galaxy, type GalaxyNote } from './galaxy';
 import { logoSvg } from './logos';
 import { NoteEditor } from './note-editor';
 import { FindBar } from './find-bar';
+import { LinkLayer, linkKey } from './links';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 let settings = {} as Settings;
@@ -148,6 +149,94 @@ function openFind(): void {
   findBar.open();
 }
 
+/* ------------------------------------------------ links between notes */
+// [[Note name]] links: painted in the editor, Ctrl+click to follow, [[ to pick a note.
+function findNote(target: string): NoteInfo | undefined {
+  const k = linkKey(target);
+  return notes.list.find((n) => linkKey(n.name) === k);
+}
+const linkLayer = new LinkLayer(editor, {
+  exists: (target) => !!findNote(target),
+  names: () => notes.list.map((n) => n.name),   // newest first
+  current: () => notes.current,
+  onOpen: (target) => void openLink(target),
+  isMac,
+});
+
+/** Follow a link: open the note, or create it if it doesn't exist yet. */
+async function openLink(target: string): Promise<void> {
+  closeGalaxy();
+  const hit = findNote(target);
+  if (hit) { if (hit.name !== notes.current) await openNote(hit.name); return; }
+  await flushSave();
+  const name = await api.notes.create(target);
+  await refreshList();
+  await openNote(name);
+  toast(`Created "${name}"`);
+}
+
+/** Notes that link to `name`. */
+function backlinksOf(name: string): NoteInfo[] {
+  const k = linkKey(name);
+  return notes.list.filter((n) => n.name !== name && (n.links || []).some((l) => linkKey(l) === k));
+}
+
+function renderBacklinks(): void {
+  const el = $('#backlinks');
+  const from = notes.current ? backlinksOf(notes.current) : [];
+  el.hidden = !from.length;
+  el.innerHTML = !from.length ? '' :
+    `<span class="bl-label"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>Linked from</span>` +
+    from.map((n) => `<button class="bl-chip" data-name="${escapeHtml(n.name)}" title="Open ${escapeHtml(n.name)}">${escapeHtml(n.name)}</button>`).join('');
+}
+$('#backlinks').addEventListener('click', (e) => {
+  const chip = (e.target as Element).closest<HTMLElement>('.bl-chip');
+  if (chip) void openNote(chip.dataset.name!);
+});
+
+/* ------------------------------------------------------ full-text search */
+// The sidebar search matches titles at once and note contents shortly after (in Rust).
+const search: { q: string; hits: Map<string, SearchHit>; seq: number; timer?: ReturnType<typeof setTimeout> } =
+  { q: '', hits: new Map(), seq: 0 };
+const searchQuery = () => $<HTMLInputElement>('#search').value.trim();
+
+function scheduleSearch(): void {
+  clearTimeout(search.timer);
+  const q = searchQuery();
+  if (!q) { search.seq++; search.q = ''; search.hits = new Map(); return; }
+  search.timer = setTimeout(async () => {
+    const seq = ++search.seq;
+    let hits: SearchHit[] = [];
+    try { hits = await api.notes.search(q); } catch { /* folder gone: no content matches */ }
+    if (seq !== search.seq) return;
+    search.q = q.toLowerCase();
+    search.hits = new Map(hits.map((h) => [h.name, h]));
+    renderNoteList();
+  }, 140);
+}
+
+/** Content matches for the query in the search box (empty until the search comes back). */
+const contentHits = (): Map<string, SearchHit> => (search.q && search.q === searchQuery().toLowerCase() ? search.hits : new Map());
+
+/** Escape `text` and wrap each case-insensitive occurrence of `q` in <mark>. */
+function markHtml(text: string, q: string): string {
+  if (!q) return escapeHtml(text);
+  const lower = text.toLowerCase(), needle = q.toLowerCase();
+  if (lower.length !== text.length) return escapeHtml(text);
+  let out = '', i = 0;
+  for (let j = lower.indexOf(needle); j !== -1; j = lower.indexOf(needle, i)) {
+    out += escapeHtml(text.slice(i, j)) + `<mark>${escapeHtml(text.slice(j, j + needle.length))}</mark>`;
+    i = j + needle.length;
+  }
+  return out + escapeHtml(text.slice(i));
+}
+
+/** After opening a note from a search, show where the words are. */
+function revealSearch(name: string): void {
+  const q = searchQuery();
+  if (q && contentHits().has(name)) findBar.openWith(q);
+}
+
 function setSaveState(text: string): void { $('#saveState').textContent = text; }
 
 function updateStats(): void {
@@ -193,31 +282,40 @@ function togglePin(name: string): void {
   toast(pinning ? `Pinned "${name}"` : `Unpinned "${name}"`);
 }
 
-function noteItemHtml(n: NoteInfo, pinned: boolean): string {
+function noteItemHtml(n: NoteInfo, pinned: boolean, q = '', hit?: SearchHit): string {
+  const snip = hit?.snippets[0];
+  const meta = q && snip
+    ? `<div class="n-meta n-hit" title="${hit!.count} match${hit!.count === 1 ? '' : 'es'} in this note"><span class="n-count">${hit!.count}</span>${markHtml(snip.text, q)}</div>`
+    : `<div class="n-meta">${timeAgo(n.mtime)} · ${q ? markHtml(n.preview || 'Empty note', q) : escapeHtml(n.preview || 'Empty note')}</div>`;
   return `
       <div class="note-item ${n.name === notes.current ? 'active' : ''} ${pinned ? 'pinned' : ''}" data-name="${escapeHtml(n.name)}" title="Drag to reorder · double-click to rename · right-click for options">
         <div class="n-row">
-          <div class="n-title">${escapeHtml(n.name)}</div>
+          <div class="n-title">${q ? markHtml(n.name, q) : escapeHtml(n.name)}</div>
           <button class="n-pin" tabindex="-1" title="${pinned ? 'Unpin' : 'Pin to top'}"><svg viewBox="0 0 24 24"><path d="${PIN_ICON}"/></svg></button>
         </div>
-        <div class="n-meta">${timeAgo(n.mtime)} · ${escapeHtml(n.preview || 'Empty note')}</div>
+        ${meta}
       </div>`;
 }
 
 function renderNoteList(): void {
   // Don't wipe an inline rename or a drag that's in progress.
   if (notes.renaming || notes.dragging) return;
-  const q = $<HTMLInputElement>('#search').value.trim().toLowerCase();
-  const items = orderedNotes().filter((n) => !q || n.name.toLowerCase().includes(q) || n.preview.toLowerCase().includes(q));
+  const raw = searchQuery();
+  const q = raw.toLowerCase();
+  const hits = contentHits();
+  const items = orderedNotes().filter((n) => !q || n.name.toLowerCase().includes(q) || n.preview.toLowerCase().includes(q) || hits.has(n.name));
   const pinned = items.filter((n) => isPinned(n.name));
   const rest = items.filter((n) => !isPinned(n.name));
+  const item = (n: NoteInfo, pin: boolean) => noteItemHtml(n, pin, raw, hits.get(n.name));
   $('#noteList').innerHTML = !items.length
-    ? `<div class="empty-list">${q ? 'No matches' : 'No notes yet'}</div>`
+    ? `<div class="empty-list">${q ? (search.q === q ? 'No matches' : 'Searching…') : 'No notes yet'}</div>`
     : pinned.length
-      ? `<div class="list-section" data-sec="pinned">Pinned</div>${pinned.map((n) => noteItemHtml(n, true)).join('')}` +
-        `<div class="list-section" data-sec="rest">Notes</div>${rest.map((n) => noteItemHtml(n, false)).join('')}`
-      : rest.map((n) => noteItemHtml(n, false)).join('');
-  if (galaxy.isOpen) { galaxy.setNotes(galaxyNotes()); galaxy.setQuery(q); }
+      ? `<div class="list-section" data-sec="pinned">Pinned</div>${pinned.map((n) => item(n, true)).join('')}` +
+        `<div class="list-section" data-sec="rest">Notes</div>${rest.map((n) => item(n, false)).join('')}`
+      : rest.map((n) => item(n, false)).join('');
+  renderBacklinks();
+  linkLayer.refresh();
+  if (galaxy.isOpen) syncGalaxy();
 }
 
 function showSortMenu(): void {
@@ -247,7 +345,9 @@ function showSortMenu(): void {
     const el = itemOf(e);
     if (!el || isRename(e)) return;
     if ((e.target as Element).closest('.n-pin')) { togglePin(el.dataset.name!); return; }
-    if (el.dataset.name !== notes.current) void openNote(el.dataset.name!);
+    const name = el.dataset.name!;
+    if (name !== notes.current) void openNote(name).then(() => revealSearch(name));
+    else revealSearch(name);
   });
   list.addEventListener('dblclick', (e) => {
     const el = itemOf(e);
@@ -428,8 +528,8 @@ function startInlineRename(name: string): void {
 }
 
 async function renameNote(oldName: string, wanted: string): Promise<string> {
-  if (oldName === notes.current) await flushSave();
-  const name = await api.notes.rename(oldName, wanted);
+  await flushSave();   // the open note may link to the renamed one: save it before links are rewritten
+  const { name, relinked } = await api.notes.rename(oldName, wanted);
   editor.renameDoc(oldName, name);
   if (name !== oldName) {
     const swap = (arr: string[] = []) => arr.map((n) => (n === oldName ? name : n));
@@ -441,6 +541,10 @@ async function renameNote(oldName: string, wanted: string): Promise<string> {
     $('#titleCenter').textContent = name;
   }
   await refreshList();
+  if (relinked) {
+    await syncFromDisk();
+    toast(`Renamed to "${name}" · updated links in ${relinked} note${relinked === 1 ? '' : 's'}`);
+  }
   return name;
 }
 
@@ -517,6 +621,7 @@ function confirmDialog(message: string, okLabel: string): Promise<boolean> {
 async function refreshList(): Promise<void> {
   notes.list = await api.notes.list();
   renderNoteList();
+  if (searchQuery()) scheduleSearch();   // contents may have changed
 }
 
 async function flushSave(): Promise<void> {
@@ -532,6 +637,8 @@ async function flushSave(): Promise<void> {
 async function openNote(name: string): Promise<void> {
   await flushSave();
   notes.current = name;
+  linkLayer.close();
+  if (findBar.isOpen) findBar.close(false);
   const content = await api.notes.read(name);
   editor.load(content, name);
   editor.scrollTop = 0;
@@ -585,7 +692,7 @@ titleInput.addEventListener('blur', () => void commitTitle());
 
 $('#newNote').addEventListener('click', () => void newNote());
 $('#sortNotes').addEventListener('click', (e) => { e.stopPropagation(); showSortMenu(); });
-$('#search').addEventListener('input', renderNoteList);
+$('#search').addEventListener('input', () => { renderNoteList(); scheduleSearch(); });
 $('#openFolder').addEventListener('click', () => void api.notes.openFolder());
 $('#deleteNote').addEventListener('click', async () => {
   const name = notes.current;
@@ -597,6 +704,11 @@ $('#deleteNote').addEventListener('click', async () => {
 // Agents may edit note files directly — keep the editor in sync.
 void api.notes.onChanged(async () => {
   await refreshList();
+  await syncFromDisk();
+});
+
+/** Reload the open note if its file changed on disk (and it has no unsaved edits). */
+async function syncFromDisk(): Promise<void> {
   if (!notes.current) return;
   if (!notes.list.some((n) => n.name === notes.current)) {
     if (notes.list.length) void openNote(orderedNotes()[0].name);
@@ -613,24 +725,33 @@ void api.notes.onChanged(async () => {
     updateStats();
     setSaveState('Updated from disk');
   }
-});
+}
 
 /* ---------------------------------------------------------- galaxy view */
 const galaxy = new Galaxy($('#galaxy'), {
-  onOpen: (name) => { closeGalaxy(); if (name !== notes.current) void openNote(name); },
+  onOpen: (name) => {
+    closeGalaxy();
+    if (name !== notes.current) void openNote(name).then(() => revealSearch(name));
+    else revealSearch(name);
+  },
   onClose: () => closeGalaxy(),
 });
 function galaxyNotes(): GalaxyNote[] {
   return orderedNotes().map((n) => ({
     name: n.name, size: n.size || 0, pinned: isPinned(n.name), active: n.name === notes.current, mtime: n.mtime,
     meta: `${timeAgo(n.mtime)} · ${n.preview ? (n.preview.length > 70 ? n.preview.slice(0, 69) + '…' : n.preview) : 'Empty note'}`,
+    links: (n.links || []).map((l) => findNote(l)?.name).filter((l): l is string => !!l),
   }));
+}
+function syncGalaxy(): void {
+  galaxy.setNotes(galaxyNotes());
+  galaxy.setHits(new Set(contentHits().keys()));
+  galaxy.setQuery(searchQuery());
 }
 function openGalaxy(): void {
   if (workspace.classList.contains('notes-hidden')) togglePane('notes');
   findBar.close(false);
-  galaxy.setNotes(galaxyNotes());
-  galaxy.setQuery($<HTMLInputElement>('#search').value);
+  syncGalaxy();
   galaxy.open();
   $('#openGalaxy').classList.add('active');
 }
@@ -654,6 +775,8 @@ The right side is a real terminal running AI agents:
 • OpenRouter: any model with your API key (set it in Settings ⚙)
 • __SHELL__: a plain shell
 
+Link notes together by typing [[ and picking a note, like [[Ideas]]. Ctrl+click a link to open it (or create it), and each note lists the notes that link to it underneath. The search box at the top-left looks inside every note, not just the titles.
+
 Agents start in your notes folder, so you can ask things like "summarize all my notes" or "turn this note into a todo list" and watch this page update live.
 
 Agents start in safe mode: Claude Code, Codex and the built-in agent keep their permission prompts and ask before acting. You can turn on full access in Settings ⚙, but read the warning there first.
@@ -662,7 +785,8 @@ Shortcuts
 • Ctrl+Enter: send the selection (or the whole note) to the active AI
 • Ctrl+N: new note
 • Ctrl+F: find words in the note (Enter / Shift+Enter for next / previous)
-• Ctrl+G: galaxy view, a map of all your notes
+• Ctrl+G: galaxy view, a map of all your notes; gold lines are your [[links]]
+• [[: link to another note · Ctrl+click a link to open it
 • Drag notes in the list to reorder them, or pin one to keep it on top
 • Ctrl+T: new agent terminal
 • Ctrl+Tab: next terminal tab
